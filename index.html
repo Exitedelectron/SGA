@@ -17,12 +17,12 @@
       <div class="auth-title">SGA — ACCESSO RISERVATO</div>
       <div class="auth-subtitle">28° Corso Allievi Marescialli • Segreteria</div>
 
-      <div id="authErrorBox" class="auth-error">Credenziali non valide. Accesso negato.</div>
+      <div id="authErrorBox" class="auth-error">Accesso non riuscito. Verifica le credenziali autorizzate.</div>
 
-      <form onsubmit="handleLoginSubmit(event)">
+      <form id="authLoginForm" onsubmit="handleLoginSubmit(event)">
         <div class="form-group">
-          <label for="loginUserInput">Utente Autorizzato</label>
-          <input type="text" id="loginUserInput" placeholder="Inserisci username..." autocomplete="username" required style="width:100%;">
+          <label for="loginUserInput">Email autorizzata</label>
+          <input type="email" id="loginUserInput" placeholder="Inserisci l’email..." autocomplete="username" required style="width:100%;">
         </div>
         <div class="form-group">
           <label for="loginPassInput">Password</label>
@@ -33,10 +33,22 @@
         </button>
       </form>
 
+      <div id="initialDataStep" style="display:none;">
+        <p style="font-size:12px; color:var(--text-muted); line-height:1.55; margin:12px 0;">
+          I dati applicativi condivisi non sono ancora inizializzati. Il roster viene letto dalla tabella public.allievi; importa qui solo gli altri dati applicativi. Gli allievi contenuti nel file non vengono copiati nella tabella.
+        </p>
+        <label class="btn btn-gold" style="width:100%; justify-content:center; cursor:pointer;">
+          Importa dati applicativi (.JSON)
+          <input type="file" accept=".json" style="display:none" onchange="importInitialDataset(event)">
+        </label>
+        <button type="button" class="btn btn-sm" onclick="logoutSession()" style="width:100%; justify-content:center; margin-top:8px;">
+          Esci
+        </button>
+      </div>
+
       <div class="auth-hint">
-        Area protetta riservata al personale della Segreteria 2ª Classe e Comando Corso.<br>
-        Modalità operativa <strong>Locale</strong>.<br>
-        Credenziali iniziali: <strong style="color:var(--gold-400);"></strong> / <strong style="color:var(--gold-400);"></strong>
+        Accesso riservato tramite account Supabase autorizzato.<br>
+        Gli account vengono creati e gestiti dal pannello Supabase.
       </div>
     </div>
   </div>
@@ -62,9 +74,8 @@
 
     <div class="header-meta">
       <span id="clockDisplay"></span>
-      <button class="btn btn-sm" id="btnDataFolder" onclick="selectDataFolder()" title="Scegli o ricollega la cartella locale dei dati">📁 Cartella dati</button>
-      <button class="btn btn-sm" id="btnSyncCloud" onclick="manualSyncFromDatabase()" title="Ricarica / sincronizza i dati locali">🔄 Sincronizza</button>
-      <span class="save-pill" id="saveStatus">● Locale</span>
+      <button class="btn btn-sm" id="btnSyncCloud" onclick="manualSyncFromDatabase()" title="Ricarica i dati condivisi da Supabase">🔄 Sincronizza</button>
+      <span class="save-pill" id="saveStatus">● Supabase</span>
       <button class="btn btn-sm btn-red" onclick="logoutSession()" title="Blocca schermata e richiedi nuovamente login">Esci</button>
     </div>
   </header>
@@ -455,44 +466,21 @@
 
         <div class="panel">
           <div class="panel-header">
-            <div class="panel-title">Salvataggio, Trasferimento &amp; Ripristino</div>
+            <div class="panel-title">Salvataggio e Backup</div>
           </div>
           <p style="font-size:13px; color:var(--text-muted); line-height:1.55; margin-bottom:14px;">
-            Il backup completo include anagrafica, lavagna digitale, composizione delle squadre fisse, archivio fogli guardie e archivio consegne giornaliere.
+            Il backup JSON contiene i dati correnti. Può essere importato solo quando la riga condivisa Supabase non esiste; l’importazione iniziale non sovrascrive dati.
           </p>
           <div style="background:var(--navy-850); border:1px solid var(--border); border-radius:6px; padding:12px; margin-bottom:14px;">
-            <div style="font-size:12px; font-weight:700; color:var(--gold-400); margin-bottom:6px;">Archivio locale automatico</div>
+            <div style="font-size:12px; font-weight:700; color:var(--gold-400); margin-bottom:6px;">Archivio condiviso Supabase</div>
             <p style="font-size:12px; color:var(--text-muted); line-height:1.5; margin-bottom:10px;">
-              Scegli una posizione sul computer: il sito userà la cartella <strong>SGA_Dati</strong> e il file <strong>sga-data.json</strong> per salvare tutti i dati. Le modifiche vengono salvate automaticamente; una copia resta anche nel browser.
+              I dati operativi vengono salvati automaticamente nel database Supabase e condivisi tra gli utenti autorizzati. Per la prima configurazione segui le istruzioni nel file <strong>SUPABASE_SETUP.md</strong>.
             </p>
-            <button class="btn btn-sm btn-gold" onclick="selectDataFolder()">Scegli / ricollega cartella dati</button>
           </div>
           <div style="display:flex; flex-direction:column; gap:10px;">
             <button class="btn btn-gold" onclick="exportBackupJSON()">Scarica Backup Completo (.JSON)</button>
-            <label class="btn" style="justify-content:center; cursor:pointer;">
-              Carica Backup da File (.JSON)
-              <input type="file" accept=".json" style="display:none" onchange="importBackupJSON(event)">
-            </label>
             <hr style="border:0; border-top:1px solid var(--border); margin:8px 0;">
-            <div style="background:var(--navy-850); border:1px solid var(--border); border-radius:6px; padding:12px;">
-              <div style="font-size:12px; font-weight:700; color:var(--gold-400); text-transform:uppercase; margin-bottom:8px;">
-                Credenziali Accesso Locale
-              </div>
-              <p style="font-size:11px; color:var(--text-muted); margin-bottom:10px;">
-                Modifica le credenziali di accesso salvate localmente.
-              </p>
-              <div class="form-group" style="margin-bottom:8px;">
-                <label>Username</label>
-                <input type="text" id="settingsNewUser" placeholder="Es. ">
-              </div>
-              <div class="form-group" style="margin-bottom:10px;">
-                <label>Nuova Password</label>
-                <input type="password" id="settingsNewPass" placeholder="Nuova password di accesso...">
-              </div>
-              <button class="btn btn-sm btn-gold" onclick="updateAuthCredentials()">Salva Credenziali</button>
-            </div>
-            <hr style="border:0; border-top:1px solid var(--border); margin:8px 0;">
-            <button class="btn btn-red" onclick="requestResetToDefault()">Ripristina Dati Originali</button>
+            <button class="btn btn-red" onclick="requestResetToDefault()">Svuota dati applicativi Supabase</button>
           </div>
         </div>
       </div>
@@ -674,6 +662,8 @@
   <!-- ================= TOAST DI NOTIFICA ================= -->
   <div id="toastBox" class="toast-box"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
