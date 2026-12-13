@@ -509,6 +509,17 @@
         <select id="assignColSelect"></select>
       </div>
       <div class="form-group">
+        <label for="assignStartDateInput">Data effettiva d’inizio (facoltativa)</label>
+        <input type="date" id="assignStartDateInput" onchange="updateAssignmentDatePreview()">
+      </div>
+      <div class="form-group">
+        <label for="assignDurationInput">Durata in giorni, compreso il primo (facoltativa)</label>
+        <input type="number" id="assignDurationInput" min="1" step="1" placeholder="Es. 5" oninput="updateAssignmentDatePreview()">
+        <div id="assignDateRangePreview" aria-live="polite" style="font-size:12px; margin-top:5px; color:var(--text-muted);">
+          Facoltativo: inserisci data d’inizio e durata per calcolare il periodo.
+        </div>
+      </div>
+      <div class="form-group">
         <label>Annotazione / Date / Orari (Opzionale)</label>
         <input type="text" id="assignNoteInput" placeholder="Es. PP 10/11 - 12/11, Rientro 07:30">
       </div>

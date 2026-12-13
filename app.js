@@ -481,6 +481,11 @@
       return `${parts[2]}/${parts[1]}/${parts[0]}`;
     }
 
+    function formatMovementPeriod(entry) {
+      if (!entry || !entry.periodStartDate || !entry.periodEndDate) return '';
+      return `${formatDateIT(entry.periodStartDate)} - ${formatDateIT(entry.periodEndDate)}`;
+    }
+
     function buildGuardArgomento(startIso, endIso, variant) {
       const s = formatDateIT(startIso);
       const e = formatDateIT(endIso);
@@ -496,6 +501,39 @@
       const mm = String(date.getMonth() + 1).padStart(2, '0');
       const dd = String(date.getDate()).padStart(2, '0');
       return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function calculateMovementDateRange(startDate, durationInput) {
+      const durationText = durationInput == null ? '' : String(durationInput).trim();
+      if (!startDate && !durationText) return null;
+      if (!startDate || !durationText) {
+        throw new Error('Inserisci sia la data d’inizio sia la durata in giorni.');
+      }
+
+      const parsedStart = new Date(`${startDate}T12:00:00`);
+      const [year, month, day] = startDate.split('-').map(Number);
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+        Number.isNaN(parsedStart.getTime()) ||
+        parsedStart.getFullYear() !== year ||
+        parsedStart.getMonth() + 1 !== month ||
+        parsedStart.getDate() !== day
+      ) {
+        throw new Error('Inserisci una data d’inizio valida.');
+      }
+
+      const durationDays = Number(durationText);
+      if (!Number.isSafeInteger(durationDays) || durationDays < 1) {
+        throw new Error('La durata deve essere un numero intero di giorni maggiore di zero.');
+      }
+
+      const periodStartDate = addDaysToIsoDate(startDate, -1);
+      const periodEndDate = addDaysToIsoDate(startDate, durationDays - 1);
+      if (!periodStartDate || !periodEndDate) {
+        throw new Error('Il periodo inserito non è valido.');
+      }
+
+      return { effectiveStartDate: startDate, durationDays, periodStartDate, periodEndDate };
     }
 
     function getNextGuardStartDate() {
@@ -1148,7 +1186,8 @@
       const isAbsent = cadetEntries.some(e => colMap[e.colId] && colMap[e.colId].deducts);
       const labels = cadetEntries.map(e => {
         const col = colMap[e.colId];
-        return (col ? col.title : e.colId) + (e.note ? ' (' + e.note + ')' : '');
+        const details = [formatMovementPeriod(e), e.note].filter(Boolean).join(' — ');
+        return (col ? col.title : e.colId) + (details ? ' (' + details + ')' : '');
       });
       return {
         type: isAbsent ? 'ABSENT' : 'INTERNAL',
@@ -1305,12 +1344,16 @@
             const c = cadetMap[e.cadetId];
             const fullName = c ? `${c.cognome} ${c.nome}` : 'Allievo #' + e.cadetId;
             const cat = c ? c.categoria : '';
+            const period = formatMovementPeriod(e);
             return `
               <div class="entry-card">
                 <div class="entry-top">
                   <span class="entry-name">${escapeHtml(fullName)}</span>
                   <span class="badge badge-cat">${escapeHtml(cat)}</span>
                 </div>
+                ${period
+                  ? `<div class="entry-note"><strong>Periodo:</strong> ${escapeHtml(period)}</div>`
+                  : ''}
                 ${e.note ? `<div class="entry-note">${escapeHtml(e.note)}</div>` : ''}
                 <div class="entry-actions">
                   <button class="btn btn-sm" onclick="openNoteModal('${e.id}')">Nota</button>
@@ -1406,9 +1449,30 @@
 
       document.getElementById('assignSearchInput').value = '';
       document.getElementById('assignNoteInput').value = '';
+      document.getElementById('assignStartDateInput').value = '';
+      document.getElementById('assignDurationInput').value = '';
+      updateAssignmentDatePreview();
       filterAssignSelect(preselectCadetId);
 
       document.getElementById('assignModal').classList.add('open');
+    }
+
+    function updateAssignmentDatePreview() {
+      const startDate = document.getElementById('assignStartDateInput').value;
+      const duration = document.getElementById('assignDurationInput').value;
+      const preview = document.getElementById('assignDateRangePreview');
+      if (!preview) return;
+
+      try {
+        const range = calculateMovementDateRange(startDate, duration);
+        preview.textContent = range
+          ? `Periodo in lavagna: ${formatDateIT(range.periodStartDate)} - ${formatDateIT(range.periodEndDate)}`
+          : 'Facoltativo: inserisci data d’inizio e durata per calcolare il periodo.';
+        preview.style.color = 'var(--text-muted)';
+      } catch (error) {
+        preview.textContent = error.message;
+        preview.style.color = 'var(--red)';
+      }
     }
 
     function filterAssignSelect(preselectCadetId = null) {
@@ -1437,13 +1501,26 @@
         return;
       }
 
-      state.entries.push({
+      let dateRange;
+      try {
+        dateRange = calculateMovementDateRange(
+          document.getElementById('assignStartDateInput').value,
+          document.getElementById('assignDurationInput').value
+        );
+      } catch (error) {
+        showToast(error.message);
+        return;
+      }
+
+      const entry = {
         id: 'ent_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         cadetId: cadetId,
         colId: colId,
         note: note,
         createdAt: new Date().toISOString()
-      });
+      };
+      if (dateRange) Object.assign(entry, dateRange);
+      state.entries.push(entry);
 
       saveState();
       closeModal('assignModal');
@@ -2867,7 +2944,8 @@
           items.forEach(e => {
             const c = cadetMap[e.cadetId];
             const name = c ? `${c.cognome} ${c.nome} [${c.categoria}]` : 'ID ' + e.cadetId;
-            lines.push(`  - ${name}${e.note ? ' -> ' + e.note : ''}`);
+            const details = [formatMovementPeriod(e), e.note].filter(Boolean).join(' — ');
+            lines.push(`  - ${name}${details ? ' -> ' + details : ''}`);
           });
         }
       });
