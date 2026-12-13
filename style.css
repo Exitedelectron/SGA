@@ -416,6 +416,79 @@
       display: inline-block;
     }
 
+    .franchi-paper { padding: 12px; }
+    .franchi-heading {
+      color: #111;
+      text-align: center;
+      font-size: 10px;
+      line-height: 1.35;
+      margin-bottom: 8px;
+    }
+    .franchi-heading h2 {
+      font-size: 11px;
+      margin-top: 4px;
+    }
+    .franchi-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      color: #111;
+      font-size: 8px;
+    }
+    .franchi-table th,
+    .franchi-table td {
+      border: 1px solid #444;
+      padding: 2px 3px;
+      background: #fff !important;
+      color: #111 !important;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    .franchi-table th {
+      background: #e5e5e5 !important;
+      font-size: 7px;
+      white-space: normal;
+    }
+    .franchi-table th:nth-child(1), .franchi-table td:nth-child(1) { width: 9%; }
+    .franchi-table th:nth-child(2), .franchi-table td:nth-child(2) { width: 8%; }
+    .franchi-table th:nth-child(3), .franchi-table td:nth-child(3) { width: 13%; }
+    .franchi-table th:nth-child(4), .franchi-table td:nth-child(4) { width: 13%; }
+    .franchi-table th:nth-child(5), .franchi-table td:nth-child(5) { width: 10%; }
+    .franchi-table th:nth-child(6), .franchi-table td:nth-child(6) { width: 6%; }
+    .franchi-table th:nth-child(7), .franchi-table td:nth-child(7) { width: 7%; }
+    .franchi-table th:nth-child(8), .franchi-table td:nth-child(8) { width: 13%; }
+    .franchi-table th:nth-child(9), .franchi-table td:nth-child(9) { width: 7%; }
+    .franchi-table th:nth-child(10), .franchi-table td:nth-child(10) { width: 14%; }
+    .franchi-table td:nth-child(3),
+    .franchi-table td:nth-child(4),
+    .franchi-table td:nth-child(5) { text-align: left; }
+    .franchi-table input {
+      width: 100%;
+      min-width: 0;
+      min-height: 20px;
+      padding: 1px;
+      border: 0;
+      border-bottom: 1px dotted #999;
+      border-radius: 0;
+      background: transparent;
+      color: #111;
+      font-size: 8px;
+    }
+    .franchi-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      color: #111;
+      font-size: 9px;
+      margin-top: 10px;
+    }
+    .franchi-signatures {
+      display: flex;
+      gap: 35px;
+      text-align: center;
+      font-size: 8px;
+    }
+
     /* Tabella Foglio Guardie */
     .guard-week-navigation {
       display: flex;
@@ -778,6 +851,29 @@
       body.print-guardie #guardSub-archive,
       body.print-guardie .board-toolbar { display: none !important; }
       body.print-guardie #guardPrintArea { display: block !important; }
+      body.print-franchi #view-franchi { display: block !important; }
+      body.print-franchi .board-toolbar,
+      body.print-franchi #franchiEmptyState { display: none !important; }
+      body.print-franchi #franchiPrintArea { display: block !important; }
+      body.print-franchi .franchi-paper { padding: 0; }
+      body.print-franchi .franchi-heading { margin-bottom: 5px; }
+      body.print-franchi .franchi-table { font-size: 6.5px; }
+      body.print-franchi .franchi-table th { font-size: 6px; }
+      body.print-franchi .franchi-table th,
+      body.print-franchi .franchi-table td { padding: 1px 2px; }
+      body.print-franchi .franchi-table thead { display: table-header-group; }
+      body.print-franchi .franchi-table tr { break-inside: avoid; page-break-inside: avoid; }
+      body.print-franchi .franchi-table input {
+        min-height: 15px;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        font-size: 6.5px;
+        appearance: none;
+        -webkit-appearance: none;
+      }
+      body.print-franchi .franchi-footer { margin-top: 6px; }
+      body.print-franchi .franchi-signatures { gap: 20px; font-size: 7px; }
       body.print-consegne #consSub-editor { display: block !important; }
       body.print-consegne #consSub-archive,
       body.print-consegne .board-toolbar,

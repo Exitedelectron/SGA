@@ -133,6 +133,7 @@ test('empty initialization inserts shared defaults and loads the database roster
   assert.equal(harness.insertCalls[0].id, 'shared');
   assert.equal(Object.hasOwn(harness.insertCalls[0].data, 'cadets'), false);
   assert.deepEqual(harness.insertCalls[0].data.entries, []);
+  assert.deepEqual(harness.insertCalls[0].data.franchiSheets, []);
   assert.equal(vm.runInContext('state.cadets[0].id', harness.context), '42');
   assert.equal(vm.runInContext('remoteDataReady', harness.context), true);
   assert.equal(harness.getSharedRow().id, 'shared');
