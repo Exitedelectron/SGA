@@ -67,8 +67,10 @@
 
     async function handleLoginSubmit(event) {
       event.preventDefault();
-      const userVal = (document.getElementById('loginUserInput').value || '').trim();
-      const passVal = document.getElementById('loginPassInput').value || '';
+      const userField = document.getElementById('loginUserInput');
+      const passwordField = document.getElementById('loginPassInput');
+      const userVal = userField ? userField.value || '' : '';
+      const passVal = passwordField ? passwordField.value || '' : '';
       const errBox = document.getElementById('authErrorBox');
       const submitBtn = event.target.querySelector('button[type="submit"]');
 
@@ -77,24 +79,65 @@
           errBox.textContent = 'Supabase non è configurato. Segui le istruzioni di configurazione.';
           errBox.style.display = 'block';
         }
+        if (passwordField) passwordField.value = '';
         return;
       }
+
+      if (!window.SGA_AUTH_UTILS) {
+        if (errBox) {
+          errBox.textContent = 'Il modulo di accesso non è caricato. Aggiorna la pagina e riprova.';
+          errBox.style.display = 'block';
+        }
+        if (passwordField) passwordField.value = '';
+        return;
+      }
+
+      let loginEmail;
+      try {
+        loginEmail = window.SGA_AUTH_UTILS.loginEmailForIdentifier(userVal);
+      } catch (error) {
+        if (errBox) {
+          errBox.textContent = error.message;
+          errBox.style.display = 'block';
+        }
+        if (passwordField) passwordField.value = '';
+        if (userField) userField.focus();
+        return;
+      }
+
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.textContent = 'Verifica in corso...';
       }
+      if (errBox) errBox.style.display = 'none';
 
+      let signInCompleted = false;
       try {
         const { data, error } = await supabaseClient.auth.signInWithPassword({
-          email: userVal,
+          email: loginEmail,
           password: passVal
         });
-        if (error) throw error;
-        currentUser = data.user;
+        signInCompleted = true;
+        if (error) {
+          console.error('Errore accesso Supabase:', error);
+          remoteDataReady = false;
+          if (errBox) {
+            errBox.textContent = 'Nome utente o password non validi, oppure account non confermato.';
+            errBox.style.display = 'block';
+          }
+          return;
+        }
+        currentUser = data && data.user;
+        if (!currentUser) {
+          if (errBox) {
+            errBox.textContent = 'Nome utente o password non validi, oppure account non confermato.';
+            errBox.style.display = 'block';
+          }
+          return;
+        }
+
         const hasData = await syncFromDatabase(true);
         clearLegacyAuthData();
-        if (errBox) errBox.style.display = 'none';
-        document.getElementById('loginPassInput').value = '';
         if (hasData) {
           checkAuthGate(true);
           showToast('Accesso effettuato. Dati sincronizzati con Supabase.');
@@ -104,23 +147,33 @@
       } catch (error) {
         console.error('Errore accesso o caricamento dati Supabase:', error);
         remoteDataReady = false;
-        if (errBox) {
-          errBox.textContent = error.message || 'Accesso non riuscito. Verifica le credenziali e la configurazione Supabase.';
-          errBox.style.display = 'block';
-        }
+        const hadAuthenticatedUser = Boolean(currentUser);
         if (currentUser) {
-          await supabaseClient.auth.signOut();
+          try {
+            const { error: signOutError } = await supabaseClient.auth.signOut();
+            if (signOutError) console.error('Errore chiusura sessione dopo il login:', signOutError);
+          } catch (signOutError) {
+            console.error('Errore chiusura sessione dopo il login:', signOutError);
+          }
           currentUser = null;
         }
-      }
-
-      document.getElementById('loginPassInput').value = '';
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Accedi al Sistema';
-      }
-      if (errBox && errBox.style.display === 'block') {
-        document.getElementById('loginPassInput').focus();
+        if (errBox) {
+          errBox.textContent = hadAuthenticatedUser
+            ? 'Accesso riuscito, ma i dati applicativi non sono disponibili. Riprova.'
+            : signInCompleted
+              ? 'Nome utente o password non validi, oppure account non confermato.'
+              : 'Impossibile raggiungere Supabase. Verifica la connessione e riprova.';
+          errBox.style.display = 'block';
+        }
+      } finally {
+        if (passwordField) passwordField.value = '';
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Accedi al Sistema';
+        }
+        if (errBox && errBox.style.display === 'block' && passwordField) {
+          passwordField.focus();
+        }
       }
     }
 

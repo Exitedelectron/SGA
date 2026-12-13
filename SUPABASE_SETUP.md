@@ -18,9 +18,24 @@ CREATE TABLE public.allievi (
 
 1. Crea un progetto Supabase e verifica che la sua area geografica e le impostazioni di trattamento siano approvate per i dati personali gestiti da SGA.
 2. Nel SQL Editor esegui `supabase/schema.sql`. Lo script configura RLS e i privilegi per `public.allievi` e crea `public.sga_app_data`; non crea né altera colonne o tipi della tabella `allievi`.
-3. In Authentication crea un account per ogni persona autorizzata e disabilita le registrazioni pubbliche.
+3. In **Authentication → Sign In / Providers → Email** disabilita **Allow new users to sign up**. Crea gli account autorizzati dal pannello **Users** seguendo la procedura qui sotto; non serve abilitare registrazioni pubbliche.
 4. In `supabase-config.js` inserisci l'URL del progetto e la relativa publishable key (o anon key legacy). La chiave pubblica è destinata al client; non inserire mai la `service_role` key o altre credenziali private nel sito.
-5. Pubblica i file statici e apri SGA tramite HTTPS o `localhost`. L'accesso usa l'email e la password dell'account Supabase.
+5. Pubblica i file statici e apri SGA tramite HTTPS o `localhost`. L'accesso usa nome utente e password; gli account email preesistenti possono continuare a inserire la loro email.
+
+## Account autorizzati e accesso con username
+
+Supabase Auth accetta email/password per `signInWithPassword`, non uno username arbitrario. SGA converte quindi il nome utente in un alias email deterministico nel dominio riservato e non recapitabile `login.sga.invalid`. `.invalid` è riservato per nomi che devono essere sicuramente non validi nel DNS ([RFC 2606](https://www.rfc-editor.org/rfc/rfc2606)); Supabase Auth controlla il formato email ma non richiede un record MX per l'accesso con password. L'alias non è una casella email e non riceve messaggi.
+
+I nomi utente sono lunghi da 1 a 32 caratteri, iniziano e terminano con una lettera inglese o un numero e possono contenere lettere inglesi, numeri, `_` e `-`. SGA rimuove gli spazi iniziali/finali e normalizza il nome in minuscolo. Per esempio, `M.Rossi` non è valido; `MRossi_7` diventa `mrossi_7@login.sga.invalid`.
+
+Per creare ogni account senza signup pubblico o email reale:
+
+1. Nel Dashboard Supabase apri **Authentication → Users → Add user → Create a new user**. Non scegliere **Send invitation**, perché l'alias non può ricevere email.
+2. In **Email address** inserisci l'alias esatto: `<username-normalizzato>@login.sga.invalid` (per esempio `mrossi_7@login.sga.invalid`).
+3. Imposta la password direttamente nel campo **User Password** del Dashboard e lascia selezionato **Auto confirm user?**. La schermata di creazione utente conferma l'account senza inviare un'email; la conferma email globale può restare attiva.
+4. Comunica username e password alla persona tramite un canale approvato e sicuro, mai in questa chat. Mantieni **Allow new users to sign up** disattivato.
+
+Il login accetta anche l'email completa per mantenere funzionanti gli account Supabase creati prima di questa modifica. Questi account non vengono rinominati né convertiti automaticamente: continuano a usare la loro email e password. L'eventuale passaggio di un account esistente a uno username deve essere pianificato e fatto esplicitamente in Supabase Auth; non cambiare la sua email senza verificare prima l'accesso.
 
 ## Pubblicazione su GitHub Pages
 
@@ -43,5 +58,6 @@ La vecchia cache browser viene eliminata soltanto dopo una lettura riuscita dal 
 - Lo script abilita RLS su entrambe le tabelle, revoca i privilegi a `anon` e `PUBLIC`, e concede accesso applicativo soltanto al ruolo `authenticated`.
 - Disattiva le registrazioni pubbliche e gestisci gli account dal pannello Supabase.
 - La configurazione client contiene solo URL e chiave pubblica. La sicurezza dei dati dipende dalle policy RLS, non dalla segretezza della chiave.
+- Il client invia la password solo a Supabase Auth e la cancella dal campo dopo ogni tentativo; l'applicazione non la salva in `localStorage` o `sessionStorage`. Supabase può conservare localmente i token di sessione, che non sono la password.
 - Le modifiche allo stato applicativo vengono inviate al database con un breve debounce. Un errore di rete viene mostrato nell'interfaccia; SGA non salva una seconda copia locale automatica dei dati operativi.
 - Il backup JSON scaricato è una copia locale volontaria, non un archivio automatico.
