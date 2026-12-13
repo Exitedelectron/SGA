@@ -2,6 +2,8 @@
 
 SGA usa Supabase Auth. Il roster è letto e scritto in una tabella PostgreSQL già esistente, `public.allievi`; gli altri dati applicativi sono conservati in una riga JSONB condivisa in `public.sga_app_data`. Tutti gli utenti autenticati autorizzati accedono agli stessi dati; non creare account pubblici.
 
+I registri franchi giornalieri sono salvati nell'array `franchiSheets` della stessa riga condivisa; non serve creare tabelle o eseguire migrazioni aggiuntive.
+
 ## Schema richiesto e avvio
 
 La tabella `public.allievi` deve esistere prima di eseguire lo script. SGA si aspetta questa struttura, senza modificarla:

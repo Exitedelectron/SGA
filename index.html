@@ -72,8 +72,9 @@
       <button class="tab-btn" data-tab="lavagna" onclick="switchTab('lavagna')">2. Lavagna Digitale</button>
       <button class="tab-btn" data-tab="anagrafica" onclick="switchTab('anagrafica')">3. Anagrafica</button>
       <button class="tab-btn" data-tab="guardie" onclick="switchTab('guardie')">4. Guardie</button>
-      <button class="tab-btn" data-tab="consegne" onclick="switchTab('consegne')">5. Consegne</button>
-      <button class="tab-btn" data-tab="report" onclick="switchTab('report')">6. Mattinale &amp; Backup</button>
+      <button class="tab-btn" data-tab="franchi" onclick="switchTab('franchi')">5. Foglio Franchi</button>
+      <button class="tab-btn" data-tab="consegne" onclick="switchTab('consegne')">6. Consegne</button>
+      <button class="tab-btn" data-tab="report" onclick="switchTab('report')">7. Mattinale &amp; Backup</button>
     </nav>
 
     <div class="header-meta">
@@ -369,7 +370,56 @@
       </div>
     </section>
 
-    <!-- ================= SCHEDA 5: CONSEGNE GIORNALIERE ================= -->
+    <!-- ================= SCHEDA 5: REGISTRO FRANCHI ================= -->
+    <section id="view-franchi" class="view">
+      <div class="board-toolbar no-print">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <label for="franchiDateInput">Data del foglio:</label>
+          <input type="date" id="franchiDateInput" onchange="renderFranchiView()">
+          <button class="btn btn-gold" onclick="openFranchiSheet()">Apri / Crea Foglio</button>
+        </div>
+        <button class="btn" id="franchiPrintButton" onclick="printSection('franchi')" disabled>Stampa Foglio</button>
+      </div>
+
+      <div id="franchiEmptyState" class="panel no-print">
+        Seleziona un martedì, giovedì, sabato o domenica e apri il foglio. I registri creati vengono salvati in Supabase; note e orari sono modificabili prima della stampa.
+      </div>
+
+      <div class="doc-paper franchi-paper" id="franchiPrintArea" style="display:none;">
+        <div class="franchi-heading">
+          <strong>SCUOLA SOTTUFFICIALI MARINA MILITARE</strong>
+          DIREZIONE CORSI AREA MARESCIALLI<br>
+          28° CORSO N.MRS 2025/2026
+          <h2 id="franchiDateTitle"></h2>
+        </div>
+        <table class="franchi-table">
+          <thead>
+            <tr>
+              <th>Matr.</th>
+              <th>Categoria</th>
+              <th>Cognome</th>
+              <th>Nome</th>
+              <th>Note</th>
+              <th>Ant. / Rit.</th>
+              <th>Uscita</th>
+              <th>Firma</th>
+              <th>Rientro</th>
+              <th>Firma</th>
+            </tr>
+          </thead>
+          <tbody id="franchiRows"></tbody>
+        </table>
+        <div class="franchi-footer">
+          <strong>Totale allievi: <span id="franchiTotal"></span></strong>
+          <div class="franchi-signatures">
+            <div>IL COMANDANTE ALLA CLASSE<br><br>____________________________</div>
+            <div>VISTO IL SOTTUFFICIALE<br><br>____________________________</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCHEDA 6: CONSEGNE GIORNALIERE ================= -->
     <section id="view-consegne" class="view">
       <div class="board-toolbar no-print">
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -454,7 +504,7 @@
       </div>
     </section>
 
-    <!-- ================= SCHEDA 6: MATTINALE TESTUALE E BACKUP JSON ================= -->
+    <!-- ================= SCHEDA 7: MATTINALE TESTUALE E BACKUP JSON ================= -->
     <section id="view-report" class="view">
       <div class="grid-2">
         <div class="panel">

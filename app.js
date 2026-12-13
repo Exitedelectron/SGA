@@ -284,6 +284,7 @@
       inquadratori: [],
       piscinaBrevettati: [],
       infermieri: [],
+      franchiSheets: [],
       currentGuard: null,
       guardArchive: [],
       currentConsegne: null,
@@ -292,6 +293,7 @@
 
     let activeGuardPick = { rowIdx: 0, colIdx: 0 };
     let guardViewingSheetId = null;
+    let franchiViewingDate = '';
 
     function getGuardRoleCategory(rowIdx) {
       const roleObj = GUARD_ROLES[rowIdx];
@@ -484,6 +486,95 @@
     function formatMovementPeriod(entry) {
       if (!entry || !entry.periodStartDate || !entry.periodEndDate) return '';
       return `${formatDateIT(entry.periodStartDate)} - ${formatDateIT(entry.periodEndDate)}`;
+    }
+
+    const FRANCHI_WEEKDAYS = [0, 2, 4, 6];
+
+    function isFranchiDate(isoDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate || '')) return false;
+      const date = new Date(`${isoDate}T12:00:00`);
+      const [year, month, day] = isoDate.split('-').map(Number);
+      return date.getFullYear() === year &&
+        date.getMonth() + 1 === month &&
+        date.getDate() === day &&
+        FRANCHI_WEEKDAYS.includes(date.getDay());
+    }
+
+    function getNextFranchiDate(fromDate = new Date()) {
+      for (let offset = 0; offset < 7; offset++) {
+        const candidate = new Date(
+          fromDate.getFullYear(),
+          fromDate.getMonth(),
+          fromDate.getDate() + offset,
+          12
+        );
+        const isoDate = [
+          candidate.getFullYear(),
+          String(candidate.getMonth() + 1).padStart(2, '0'),
+          String(candidate.getDate()).padStart(2, '0')
+        ].join('-');
+        if (isFranchiDate(isoDate)) return isoDate;
+      }
+      return '';
+    }
+
+    function isMovementActiveOnDate(entry, isoDate) {
+      if (entry && entry.effectiveStartDate && Number.isSafeInteger(Number(entry.durationDays))) {
+        const endDate = addDaysToIsoDate(entry.effectiveStartDate, Number(entry.durationDays) - 1);
+        return Boolean(endDate && isoDate >= entry.effectiveStartDate && isoDate <= endDate);
+      }
+      return true;
+    }
+
+    function getFranchiNoteForCadet(cadetId, isoDate) {
+      const entries = state.entries.filter(entry =>
+        entry.cadetId === cadetId && isMovementActiveOnDate(entry, isoDate)
+      );
+      if (entries.length === 0) return 'Franco';
+
+      const notes = entries.map(entry => {
+        const column = state.columns.find(item => item.id === entry.colId);
+        const note = String(entry.note || '').trim();
+        return note || (column ? column.title : entry.colId) || 'Movimento';
+      }).filter(Boolean);
+      return Array.from(new Set(notes)).join(' / ') || 'Franco';
+    }
+
+    function buildFranchiSheet(isoDate) {
+      if (!isFranchiDate(isoDate)) {
+        throw new Error('Il foglio franchi si può creare solo di martedì, giovedì, sabato o domenica.');
+      }
+      const rows = state.cadets
+        .slice()
+        .sort((a, b) =>
+          a.cognome.localeCompare(b.cognome, 'it') ||
+          a.nome.localeCompare(b.nome, 'it')
+        )
+        .map(cadet => ({
+          matricola: cadet.matricola || '',
+          categoria: cadet.categoria || '',
+          cognome: cadet.cognome || '',
+          nome: cadet.nome || '',
+          note: getFranchiNoteForCadet(cadet.id, isoDate),
+          anticipiRitardi: '0',
+          uscita: ''
+        }));
+      return {
+        date: isoDate,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        rows
+      };
+    }
+
+    function formatFranchiDate(isoDate) {
+      if (!isoDate) return '';
+      return new Date(`${isoDate}T12:00:00`).toLocaleDateString('it-IT', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      });
     }
 
     function buildGuardArgomento(startIso, endIso, variant) {
@@ -818,6 +909,7 @@
       state.infermieri = Array.isArray(parsed.infermieri) && parsed.infermieri.length > 0
         ? parsed.infermieri.map(normalizeCadetId)
         : buildDefaultInfermieri(state.cadets);
+      state.franchiSheets = Array.isArray(parsed.franchiSheets) ? parsed.franchiSheets : [];
       state.squadsVersion = 'V3_PHOTO_EXACT';
       const startDate = new Date().toISOString().slice(0, 10);
       state.currentGuard = parsed.currentGuard || buildGuardSheetFromConfig(
@@ -848,6 +940,7 @@
       state.inquadratori = [];
       state.piscinaBrevettati = [];
       state.infermieri = [];
+      state.franchiSheets = [];
       state.squadsVersion = 'V3_PHOTO_EXACT';
       state.currentGuard = buildGuardSheetFromConfig(
         null,
@@ -1152,11 +1245,12 @@
       if (tabName === 'lavagna') renderBoard();
       if (tabName === 'hub') renderHub();
       if (tabName === 'guardie') renderGuardView();
+      if (tabName === 'franchi') renderFranchiView();
       if (tabName === 'consegne') renderConsegneView();
     }
 
     function printSection(sectionName) {
-      document.body.classList.remove('print-lavagna', 'print-guardie', 'print-consegne');
+      document.body.classList.remove('print-lavagna', 'print-guardie', 'print-franchi', 'print-consegne');
       document.body.classList.add('print-' + sectionName);
       window.print();
     }
@@ -1779,6 +1873,74 @@
       if (sub === 'archive') renderGuardArchive();
       if (sub === 'sheet') renderGuardSheet();
       if (sub === 'counts') renderGuardCounts();
+    }
+
+    function renderFranchiView() {
+      const dateInput = document.getElementById('franchiDateInput');
+      const printButton = document.getElementById('franchiPrintButton');
+      const printArea = document.getElementById('franchiPrintArea');
+      const emptyState = document.getElementById('franchiEmptyState');
+      if (!dateInput || !printButton || !printArea || !emptyState) return;
+      if (!dateInput.value) dateInput.value = getNextFranchiDate();
+
+      const sheet = dateInput.value === franchiViewingDate
+        ? state.franchiSheets.find(item => item.date === franchiViewingDate)
+        : null;
+      if (!sheet) {
+        printArea.style.display = 'none';
+        emptyState.style.display = 'block';
+        printButton.disabled = true;
+        return;
+      }
+
+      emptyState.style.display = 'none';
+      printArea.style.display = 'block';
+      printButton.disabled = false;
+      document.getElementById('franchiDateTitle').textContent =
+        `REGISTRO FRANCHI DEL ${formatFranchiDate(sheet.date).toUpperCase()}`;
+      document.getElementById('franchiTotal').textContent = sheet.rows.length;
+      document.getElementById('franchiRows').innerHTML = sheet.rows.map((row, index) => `
+        <tr>
+          <td>${escapeHtml(row.matricola || '')}</td>
+          <td>${escapeHtml(row.categoria || '')}</td>
+          <td>${escapeHtml(row.cognome || '')}</td>
+          <td>${escapeHtml(row.nome || '')}</td>
+          <td><input type="text" value="${escapeHtml(row.note || '')}" onchange="updateFranchiRow(${index}, 'note', this.value)" aria-label="Nota per ${escapeHtml(row.cognome || '')}"></td>
+          <td><input type="text" value="${escapeHtml(row.anticipiRitardi == null ? '0' : row.anticipiRitardi)}" onchange="updateFranchiRow(${index}, 'anticipiRitardi', this.value)" aria-label="Anticipi o ritardi per ${escapeHtml(row.cognome || '')}"></td>
+          <td><input type="time" value="${escapeHtml(row.uscita || '')}" onchange="updateFranchiRow(${index}, 'uscita', this.value)" aria-label="Orario di uscita per ${escapeHtml(row.cognome || '')}"></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+      `).join('');
+    }
+
+    function openFranchiSheet() {
+      const dateInput = document.getElementById('franchiDateInput');
+      const isoDate = dateInput ? dateInput.value : '';
+      if (!isFranchiDate(isoDate)) {
+        showToast('Scegli una data di martedì, giovedì, sabato o domenica.');
+        return;
+      }
+
+      let sheet = state.franchiSheets.find(item => item.date === isoDate);
+      if (!sheet) {
+        sheet = buildFranchiSheet(isoDate);
+        state.franchiSheets.push(sheet);
+        saveState();
+      }
+      franchiViewingDate = isoDate;
+      renderFranchiView();
+    }
+
+    function updateFranchiRow(rowIndex, field, value) {
+      if (!['note', 'anticipiRitardi', 'uscita'].includes(field)) return;
+      const sheet = state.franchiSheets.find(item => item.date === franchiViewingDate);
+      const row = sheet && sheet.rows[rowIndex];
+      if (!row) return;
+      row[field] = String(value == null ? '' : value);
+      sheet.updatedAt = new Date().toISOString();
+      saveState();
     }
 
     function renderGuardView() {
