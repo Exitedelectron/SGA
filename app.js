@@ -1,132 +1,149 @@
     /* ================= COSTANTI E STEMMA ================= */
-    const STORAGE_KEY = 'SGA_MM_28_DATA_V3';
-    const AUTH_TOKEN_KEY = 'SGA_MM_28_AUTH_TOKEN_V1';
-    const AUTH_USER_KEY = 'SGA_MM_28_AUTH_USER_V1';
-    const LOCAL_CREDS_KEY = 'SGA_MM_28_LOCAL_CREDS_V1';
-    const DATA_HANDLE_DB = 'SGA_MM_28_LOCAL_DB';
-    const DATA_HANDLE_STORE = 'handles';
-    const DATA_HANDLE_KEY = 'data-folder';
-    const DATA_FOLDER_NAME = 'SGA_Dati';
-    const DATA_FILE_NAME = 'sga-data.json';
+    const LEGACY_STORAGE_KEY = 'SGA_MM_28_DATA_V3';
+    const LEGACY_AUTH_KEYS = [
+      'SGA_MM_28_AUTH_TOKEN_V1',
+      'SGA_MM_28_AUTH_USER_V1',
+      'SGA_MM_28_LOCAL_CREDS_V1'
+    ];
+    const DATA_TABLE = 'sga_app_data';
+    const DATA_ROW_ID = 'shared';
+    const ROSTER_TABLE = 'allievi';
     const OFFICIAL_CREST_URL = '8431dbf5-f107-4a07-83ac-aab3895e554a.jpg';
 
-    function getLocalCredentials() {
-      try {
-        const raw = localStorage.getItem(LOCAL_CREDS_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && parsed.username && parsed.password) return parsed;
-        }
-      } catch (e) {}
-      return { username: '', password: '' };
-    }
+    let supabaseClient = null;
+    let currentUser = null;
+    let remoteDataReady = false;
+    let legacyStateFound = false;
+    let remoteSaveTimer = null;
+    let remoteSaveQueue = Promise.resolve();
+    let remoteSaveError = null;
+    let cadetSaveInProgress = false;
 
-    function setLocalCredentials(username, password) {
-      localStorage.setItem(LOCAL_CREDS_KEY, JSON.stringify({ username, password }));
-    }
-
-    /* ================= GESTIONE AUTENTICAZIONE E DATABASE LOCALE ================= */
-    function getAuthToken() {
-      return sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY) || '';
-    }
-
-    function setAuthSession(token, user) {
-      if (token) {
-        sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-        localStorage.setItem(AUTH_TOKEN_KEY, token);
-        if (user) {
-          sessionStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-        }
-      } else {
-        sessionStorage.removeItem(AUTH_TOKEN_KEY);
-        sessionStorage.removeItem(AUTH_USER_KEY);
-        localStorage.removeItem(AUTH_TOKEN_KEY);
-        localStorage.removeItem(AUTH_USER_KEY);
+    function initializeSupabase() {
+      const config = window.SGA_SUPABASE_CONFIG;
+      if (!window.supabase || !config || !config.url || !config.publishableKey) {
+        updateSaveStatus('● Configura Supabase');
+        return false;
       }
+      supabaseClient = window.supabase.createClient(config.url, config.publishableKey);
+      return true;
     }
 
-    function checkAuthGate() {
+    function checkAuthGate(isAuthenticated) {
       const gate = document.getElementById('authGate');
       if (!gate) return;
-      let token = getAuthToken();
-      if (token && !String(token).startsWith('local-')) {
-        setAuthSession(null, null);
-        token = '';
-      }
-      if (token) {
+      if (isAuthenticated) {
         gate.classList.add('hidden');
-        try {
-          const u = JSON.parse(sessionStorage.getItem(AUTH_USER_KEY) || localStorage.getItem(AUTH_USER_KEY) || '{}');
-          const settingsUser = document.getElementById('settingsNewUser');
-          if (settingsUser && u.username) settingsUser.value = u.username;
-        } catch (e) {}
       } else {
         gate.classList.remove('hidden');
+        const loginForm = document.getElementById('authLoginForm');
+        const initialDataStep = document.getElementById('initialDataStep');
+        if (loginForm) loginForm.style.display = '';
+        if (initialDataStep) initialDataStep.style.display = 'none';
         const userField = document.getElementById('loginUserInput');
         if (userField) setTimeout(() => userField.focus(), 50);
       }
     }
 
-    function handleLoginSubmit(event) {
+    function showInitialDataStep() {
+      const loginForm = document.getElementById('authLoginForm');
+      const initialDataStep = document.getElementById('initialDataStep');
+      const errorBox = document.getElementById('authErrorBox');
+      if (loginForm) loginForm.style.display = 'none';
+      if (initialDataStep) initialDataStep.style.display = 'block';
+      if (errorBox) errorBox.style.display = 'none';
+    }
+
+    function clearLegacyAuthData() {
+      try {
+        LEGACY_AUTH_KEYS.forEach(key => {
+          localStorage.removeItem(key);
+          sessionStorage.removeItem(key);
+        });
+      } catch (error) {
+        console.warn('Impossibile rimuovere le vecchie credenziali locali:', error);
+      }
+    }
+
+    async function handleLoginSubmit(event) {
       event.preventDefault();
       const userVal = (document.getElementById('loginUserInput').value || '').trim();
       const passVal = document.getElementById('loginPassInput').value || '';
       const errBox = document.getElementById('authErrorBox');
       const submitBtn = event.target.querySelector('button[type="submit"]');
 
+      if (!supabaseClient) {
+        if (errBox) {
+          errBox.textContent = 'Supabase non è configurato. Segui le istruzioni di configurazione.';
+          errBox.style.display = 'block';
+        }
+        return;
+      }
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.textContent = 'Verifica in corso...';
       }
 
-      const creds = getLocalCredentials();
-      if (userVal === creds.username && passVal === creds.password) {
-        setAuthSession('local-' + Date.now(), { username: userVal });
+      try {
+        const { data, error } = await supabaseClient.auth.signInWithPassword({
+          email: userVal,
+          password: passVal
+        });
+        if (error) throw error;
+        currentUser = data.user;
+        const hasData = await syncFromDatabase(true);
+        clearLegacyAuthData();
         if (errBox) errBox.style.display = 'none';
         document.getElementById('loginPassInput').value = '';
-        document.getElementById('authGate').classList.add('hidden');
-        checkAuthGate();
-        updateSaveStatus(dataFolderReady ? `● Cartella ${DATA_FOLDER_NAME}` : '● Solo browser');
-        showToast('Accesso effettuato in modalità locale. Benvenuto!');
-      } else {
+        if (hasData) {
+          checkAuthGate(true);
+          showToast('Accesso effettuato. Dati sincronizzati con Supabase.');
+        } else {
+          showInitialDataStep();
+        }
+      } catch (error) {
+        console.error('Errore accesso o caricamento dati Supabase:', error);
+        remoteDataReady = false;
         if (errBox) {
-          errBox.textContent = 'Credenziali non valide. Verifica username e password.';
+          errBox.textContent = error.message || 'Accesso non riuscito. Verifica le credenziali e la configurazione Supabase.';
           errBox.style.display = 'block';
         }
-        document.getElementById('loginPassInput').value = '';
-        document.getElementById('loginPassInput').focus();
+        if (currentUser) {
+          await supabaseClient.auth.signOut();
+          currentUser = null;
+        }
       }
 
+      document.getElementById('loginPassInput').value = '';
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Accedi al Sistema';
       }
+      if (errBox && errBox.style.display === 'block') {
+        document.getElementById('loginPassInput').focus();
+      }
     }
 
-    function logoutSession() {
-      setAuthSession(null, null);
-      checkAuthGate();
+    async function logoutSession() {
+      try {
+        await flushDatabaseSave();
+      } catch (error) {
+        console.error('Errore salvataggio prima della disconnessione:', error);
+        showToast('Disconnessione annullata: le ultime modifiche non sono state salvate.');
+        return;
+      }
+      if (supabaseClient) {
+        const { error } = await supabaseClient.auth.signOut();
+        if (error) {
+          console.error('Errore chiusura sessione Supabase:', error);
+          showToast(`Impossibile chiudere la sessione: ${error.message}`);
+          return;
+        }
+      }
+      currentUser = null;
+      remoteDataReady = false;
+      checkAuthGate(false);
       showToast('Sessione chiusa.');
-    }
-
-    async function updateAuthCredentials() {
-      const newUser = (document.getElementById('settingsNewUser').value || '').trim();
-      const newPass = (document.getElementById('settingsNewPass').value || '').trim();
-      if (!newUser || newPass.length < 4) {
-        showToast('Inserisci uno username valido e una password di almeno 4 caratteri.');
-        return;
-      }
-      const token = getAuthToken();
-      if (!token) {
-        showToast('Sessione non valida. Effettua nuovamente il login.');
-        return;
-      }
-
-      setLocalCredentials(newUser, newPass);
-      setAuthSession(token, { username: newUser });
-      document.getElementById('settingsNewPass').value = '';
-      showToast('Credenziali aggiornate nella memoria locale!');
     }
 
     function renderCourseCrests() {
@@ -137,7 +154,6 @@
       if (cEl) cEl.innerHTML = markup;
     }
 
-    const INITIAL_CADETS = [];
 
     const BOARD_COLUMNS = [
       { id: 'licenze', section: 1, title: 'LICENZE', subtitle: 'Licenze ordinarie / straordinarie', deducts: true },
@@ -165,7 +181,6 @@
     const SQUAD_NAMES = ['ALFA', 'BRAVO', 'CHARLIE', 'DELTA', 'ECHO', 'FOXTROT', 'GOLF', 'HOTEL'];
 
     /* Organico reale ed esatto delle 8 Squadre di Guardia (ALFA = Squadra A ... HOTEL = Squadra H) ricavato dalle tre foto ufficiali */
-    const DEFAULT_SQUADS_ROSTER = {};
 
     const GUARD_ROLES = [
       { group: 'C.d.G.\nPAL. ALL. 2', role: '1° PIANTONE P.A. 2' },
@@ -224,10 +239,6 @@
 
     let activeGuardPick = { rowIdx: 0, colIdx: 0 };
     let guardViewingSheetId = null;
-    let dataFolderHandle = null;
-    let dataFolderReady = false;
-    let dataFolderSaveTimer = null;
-    let dataFolderSaveQueue = Promise.resolve();
 
     function getGuardRoleCategory(rowIdx) {
       const roleObj = GUARD_ROLES[rowIdx];
@@ -251,7 +262,7 @@
     }
 
     function buildDefaultInfermieri(cadetsList) {
-      return (cadetsList || INITIAL_CADETS)
+      return (cadetsList || [])
         .filter(c => (c.categoria || '').toUpperCase() === 'SS/I')
         .map(c => c.id);
     }
@@ -404,23 +415,6 @@
       ]));
     }
 
-    function buildDefaultSquads() {
-      const squads = {};
-      const byFullName = new Map();
-      (state.cadets && state.cadets.length ? state.cadets : INITIAL_CADETS).forEach(c => {
-        const key = `${c.cognome} ${c.nome}`.trim().toLowerCase();
-        byFullName.set(key, c.id);
-      });
-
-      SQUAD_NAMES.forEach(sqName => {
-        const namesList = DEFAULT_SQUADS_ROSTER[sqName] || [];
-        squads[sqName] = namesList
-          .map(fullName => byFullName.get(fullName.trim().toLowerCase()))
-          .filter(id => id !== undefined);
-      });
-      return squads;
-    }
-
     function buildEmptySquads() {
       const squads = {};
       SQUAD_NAMES.forEach(name => { squads[name] = []; });
@@ -560,85 +554,232 @@
         endDate: eIso,
         variant: vStr,
         argomento: argomento || buildGuardArgomento(sIso, eIso, vStr),
-        signer: signer || 'IL COMANDANTE ALLA CLASSE\n(C.C. Gianluca PISANI)',
+        signer: signer || '',
         days,
         matrix,
         updatedAt: new Date().toISOString()
       };
     }
 
-    function buildDefaultConsegneSheet() { return { id: 'cs_' + Date.now(), area: '', dateLabel: '', subtitle: '', signer: '', rows: [], future: [], notes: '', permanent: '', updatedAt: new Date().toISOString() }; }
+    function buildEmptyConsegneSheet() {
+      return {
+        id: 'cns_' + Date.now(),
+        area: '',
+        dateLabel: '',
+        subtitle: '',
+        signer: '',
+        rows: [],
+        future: [],
+        notes: '',
+        permanent: '',
+        updatedAt: new Date().toISOString()
+      };
+    }
 
-    /* ================= PERSISTENZA DATI LOCALE ================= */
-    function applyLoadedData(parsed) {
-      if (!parsed) return;
-      if (Array.isArray(parsed.cadets) && parsed.cadets.length > 0) {
-        state.cadets = parsed.cadets;
-        state.columns = parsed.columns && parsed.columns.length ? parsed.columns : JSON.parse(JSON.stringify(BOARD_COLUMNS));
-        state.entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-        if (parsed.squadsVersion === 'V3_PHOTO_EXACT' && parsed.squads) {
-          state.squads = buildEmptySquads();
-          SQUAD_NAMES.forEach(sq => {
-            if (Array.isArray(parsed.squads[sq])) state.squads[sq] = parsed.squads[sq];
-          });
-        } else {
-          state.squads = buildDefaultSquads();
-        }
-        state.inquadratori = Array.isArray(parsed.inquadratori) ? parsed.inquadratori : [];
-        state.piscinaBrevettati = Array.isArray(parsed.piscinaBrevettati) ? parsed.piscinaBrevettati : [];
-        state.infermieri = Array.isArray(parsed.infermieri) && parsed.infermieri.length > 0
-          ? parsed.infermieri
-          : buildDefaultInfermieri(state.cadets);
-        state.squadsVersion = 'V3_PHOTO_EXACT';
-        state.currentGuard = parsed.currentGuard || buildGuardSheetFromConfig(
-          null,
-          '2026-12-01',
-          '2026-12-07',
-          'VAR. 1',
-          SQUAD_NAMES,
-          'IL COMANDANTE ALLA CLASSE\n(C.C. Gianluca PISANI)'
-        );
-        if (state.currentGuard && Array.isArray(state.currentGuard.matrix)) {
-          const numCols = state.currentGuard.days.length;
-          while (state.currentGuard.matrix.length < GUARD_ROLES.length) {
-            state.currentGuard.matrix.push(Array(numCols).fill(''));
-          }
-        }
-        state.guardArchive = Array.isArray(parsed.guardArchive) ? parsed.guardArchive : [];
-        state.currentConsegne = parsed.currentConsegne || buildDefaultConsegneSheet();
-        state.consegneArchive = Array.isArray(parsed.consegneArchive) ? parsed.consegneArchive : [];
+    /* ================= CARICAMENTO DATI E MIGRAZIONE ================= */
+    function normalizeCadetId(id) {
+      if (id === null || id === undefined || String(id).trim() === '') {
+        throw new Error('Trovato un ID allievo vuoto.');
+      }
+      const value = String(id).trim();
+      if (!/^-?\d+$/.test(value)) {
+        throw new Error('Trovato un ID allievo non compatibile con il tipo bigint.');
+      }
+      try {
+        return BigInt(value).toString();
+      } catch (error) {
+        throw new Error('Trovato un ID allievo non compatibile con il tipo bigint.');
       }
     }
 
+    function normalizeCadetRecord(cadet) {
+      return {
+        id: normalizeCadetId(cadet.id_text !== undefined ? cadet.id_text : cadet.id),
+        categoria: cadet.categoria == null ? '' : String(cadet.categoria),
+        cognome: cadet.cognome == null ? '' : String(cadet.cognome),
+        nome: cadet.nome == null ? '' : String(cadet.nome),
+        matricola: cadet.matricola == null ? '' : String(cadet.matricola)
+      };
+    }
+
+    function cadetMatricolaKey(value) {
+      const matricola = String(value == null ? '' : value).trim().toUpperCase();
+      return matricola || null;
+    }
+
+    function remapCadetReferences(parsed, roster) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('I dati applicativi Supabase non sono validi.');
+      }
+      const payload = JSON.parse(JSON.stringify(parsed));
+      const legacyCadets = Array.isArray(payload.cadets) ? payload.cadets : [];
+      const rosterById = new Map(roster.map(cadet => [cadet.id, cadet.id]));
+      const rosterByMatricola = new Map();
+      const rosterMatricolaCounts = new Map();
+      roster.forEach(cadet => {
+        const key = cadetMatricolaKey(cadet.matricola);
+        if (!key) return;
+        rosterMatricolaCounts.set(key, (rosterMatricolaCounts.get(key) || 0) + 1);
+        rosterByMatricola.set(key, cadet.id);
+      });
+
+      const legacyIdCounts = new Map();
+      const legacyMatricolaCounts = new Map();
+      legacyCadets.forEach(cadet => {
+        const id = normalizeCadetId(cadet.id);
+        legacyIdCounts.set(id, (legacyIdCounts.get(id) || 0) + 1);
+        const key = cadetMatricolaKey(cadet.matricola);
+        if (key) legacyMatricolaCounts.set(key, (legacyMatricolaCounts.get(key) || 0) + 1);
+      });
+
+      const idMap = new Map();
+      legacyCadets.forEach(cadet => {
+        const oldId = normalizeCadetId(cadet.id);
+        const originalIdIsExact = typeof cadet.id !== 'number' || Number.isSafeInteger(cadet.id);
+        if (originalIdIsExact && rosterById.has(oldId)) {
+          idMap.set(oldId, oldId);
+          return;
+        }
+        const matricola = cadetMatricolaKey(cadet.matricola);
+        if (
+          legacyIdCounts.get(oldId) === 1 &&
+          legacyMatricolaCounts.get(matricola) === 1 &&
+          rosterMatricolaCounts.get(matricola) === 1
+        ) {
+          idMap.set(oldId, rosterByMatricola.get(matricola));
+        }
+      });
+
+      const unresolved = new Set();
+      const remapId = id => {
+        if (id === null || id === undefined || id === '') return id;
+        const oldId = normalizeCadetId(id);
+        if (idMap.has(oldId)) return idMap.get(oldId);
+        const referenceIdIsExact = typeof id !== 'number' || Number.isSafeInteger(id);
+        if (referenceIdIsExact && rosterById.has(oldId)) return oldId;
+        if (!referenceIdIsExact || legacyCadets.length > 0) unresolved.add(oldId);
+        return oldId;
+      };
+
+      if (Array.isArray(payload.entries)) {
+        payload.entries = payload.entries.map(entry => (
+          entry && entry.cadetId != null
+            ? Object.assign({}, entry, { cadetId: remapId(entry.cadetId) })
+            : entry
+        ));
+      }
+      if (payload.squads && typeof payload.squads === 'object') {
+        Object.keys(payload.squads).forEach(squad => {
+          if (Array.isArray(payload.squads[squad])) {
+            payload.squads[squad] = payload.squads[squad].map(remapId);
+          }
+        });
+      }
+      ['inquadratori', 'piscinaBrevettati', 'infermieri'].forEach(key => {
+        if (Array.isArray(payload[key])) payload[key] = payload[key].map(remapId);
+      });
+
+      if (unresolved.size > 0) {
+        throw new Error(
+          `Migrazione roster bloccata: ${unresolved.size} ID allievo collegati ai dati applicativi non corrispondono in modo univoco a public.allievi. Verifica gli ID o le matricole prima di continuare.`
+        );
+      }
+      delete payload.cadets;
+      return payload;
+    }
+
+    function createSharedDataSnapshot(source = state) {
+      const snapshot = JSON.parse(JSON.stringify(source));
+      delete snapshot.cadets;
+      return snapshot;
+    }
+
+    function applyLoadedData(parsed, roster = null) {
+      if (!parsed) return;
+      const rosterSource = Array.isArray(roster)
+        ? roster
+        : (Array.isArray(parsed.cadets) ? parsed.cadets : []);
+      state.cadets = rosterSource.map(normalizeCadetRecord);
+      state.columns = parsed.columns && parsed.columns.length ? parsed.columns : JSON.parse(JSON.stringify(BOARD_COLUMNS));
+      state.entries = Array.isArray(parsed.entries)
+        ? parsed.entries.map(entry => (
+            entry && entry.cadetId != null
+              ? Object.assign({}, entry, { cadetId: normalizeCadetId(entry.cadetId) })
+              : entry
+          ))
+        : [];
+      if (parsed.squadsVersion === 'V3_PHOTO_EXACT' && parsed.squads) {
+        state.squads = buildEmptySquads();
+        SQUAD_NAMES.forEach(sq => {
+          if (Array.isArray(parsed.squads[sq])) {
+            state.squads[sq] = parsed.squads[sq].map(normalizeCadetId);
+          }
+        });
+      } else {
+        state.squads = buildEmptySquads();
+      }
+      state.inquadratori = Array.isArray(parsed.inquadratori)
+        ? parsed.inquadratori.map(normalizeCadetId)
+        : [];
+      state.piscinaBrevettati = Array.isArray(parsed.piscinaBrevettati)
+        ? parsed.piscinaBrevettati.map(normalizeCadetId)
+        : [];
+      state.infermieri = Array.isArray(parsed.infermieri) && parsed.infermieri.length > 0
+        ? parsed.infermieri.map(normalizeCadetId)
+        : buildDefaultInfermieri(state.cadets);
+      state.squadsVersion = 'V3_PHOTO_EXACT';
+      const startDate = new Date().toISOString().slice(0, 10);
+      state.currentGuard = parsed.currentGuard || buildGuardSheetFromConfig(
+        null,
+        startDate,
+        addDaysToIsoDate(startDate, 6),
+        '',
+        SQUAD_NAMES,
+        ''
+      );
+      if (state.currentGuard && Array.isArray(state.currentGuard.matrix)) {
+        const numCols = state.currentGuard.days.length;
+        while (state.currentGuard.matrix.length < GUARD_ROLES.length) {
+          state.currentGuard.matrix.push(Array(numCols).fill(''));
+        }
+      }
+      state.guardArchive = Array.isArray(parsed.guardArchive) ? parsed.guardArchive : [];
+      state.currentConsegne = parsed.currentConsegne || buildEmptyConsegneSheet();
+      state.consegneArchive = Array.isArray(parsed.consegneArchive) ? parsed.consegneArchive : [];
+    }
+
     function initDefaultState() {
-      state.cadets = JSON.parse(JSON.stringify(INITIAL_CADETS));
+      const startDate = new Date().toISOString().slice(0, 10);
+      state.cadets = [];
       state.columns = JSON.parse(JSON.stringify(BOARD_COLUMNS));
       state.entries = [];
-      state.squads = buildDefaultSquads();
+      state.squads = buildEmptySquads();
       state.inquadratori = [];
       state.piscinaBrevettati = [];
-      state.infermieri = buildDefaultInfermieri(state.cadets);
+      state.infermieri = [];
       state.squadsVersion = 'V3_PHOTO_EXACT';
       state.currentGuard = buildGuardSheetFromConfig(
         null,
-        '2026-12-01',
-        '2026-12-07',
-        'VAR. 1',
+        startDate,
+        addDaysToIsoDate(startDate, 6),
+        '',
         SQUAD_NAMES,
-        'IL COMANDANTE ALLA CLASSE\n(C.C. Gianluca PISANI)'
+        ''
       );
       state.guardArchive = [];
-      state.currentConsegne = buildDefaultConsegneSheet();
+      state.currentConsegne = buildEmptyConsegneSheet();
       state.consegneArchive = [];
     }
 
     function loadState() {
+      legacyStateFound = false;
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && Array.isArray(parsed.cadets) && parsed.cadets.length > 0) {
             applyLoadedData(parsed);
+            legacyStateFound = true;
             return;
           }
         }
@@ -656,57 +797,6 @@
       pill.textContent = message;
     }
 
-    function openDataHandleDatabase() {
-      return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DATA_HANDLE_DB, 1);
-        request.onupgradeneeded = () => {
-          const db = request.result;
-          if (!db.objectStoreNames.contains(DATA_HANDLE_STORE)) {
-            db.createObjectStore(DATA_HANDLE_STORE);
-          }
-        };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error('Impossibile aprire l’archivio dei permessi.'));
-      });
-    }
-
-    async function storeDataFolderHandle(handle) {
-      const db = await openDataHandleDatabase();
-      return new Promise((resolve, reject) => {
-        const transaction = db.transaction(DATA_HANDLE_STORE, 'readwrite');
-        transaction.objectStore(DATA_HANDLE_STORE).put(handle, DATA_HANDLE_KEY);
-        transaction.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        transaction.onerror = () => {
-          const error = transaction.error || new Error('Impossibile memorizzare la cartella dati.');
-          db.close();
-          reject(error);
-        };
-        transaction.onabort = () => {
-          const error = transaction.error || new Error('Salvataggio del permesso della cartella annullato.');
-          db.close();
-          reject(error);
-        };
-      });
-    }
-
-    async function getStoredDataFolderHandle() {
-      const db = await openDataHandleDatabase();
-      return new Promise((resolve, reject) => {
-        const transaction = db.transaction(DATA_HANDLE_STORE, 'readonly');
-        const request = transaction.objectStore(DATA_HANDLE_STORE).get(DATA_HANDLE_KEY);
-        request.onsuccess = () => resolve(request.result || null);
-        request.onerror = () => reject(request.error || new Error('Impossibile leggere la cartella dati memorizzata.'));
-        transaction.oncomplete = () => db.close();
-        transaction.onerror = () => {
-          db.close();
-          reject(transaction.error || new Error('Impossibile leggere la cartella dati memorizzata.'));
-        };
-      });
-    }
-
     function getDataFilePayload(parsed) {
       let payload = parsed;
       if (parsed && parsed.format === 'sga-local-db') {
@@ -715,221 +805,196 @@
         }
         payload = parsed.data;
       }
-      if (!payload || !Array.isArray(payload.cadets) || payload.cadets.length === 0) {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          (payload.cadets !== undefined && !Array.isArray(payload.cadets))) {
         throw new Error('Il file archivio non contiene dati SGA validi.');
       }
       return payload;
     }
 
-    function serializeDataFile() {
-      return JSON.stringify({
-        format: 'sga-local-db',
-        version: 1,
-        savedAt: new Date().toISOString(),
-        data: state
-      }, null, 2);
+    async function readSharedState() {
+      const { data, error } = await supabaseClient
+        .from(DATA_TABLE)
+        .select('data,updated_at')
+        .eq('id', DATA_ROW_ID)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
     }
 
-    async function readDataFolderFile(handle) {
-      let fileHandle;
-      try {
-        fileHandle = await handle.getFileHandle(DATA_FILE_NAME);
-      } catch (error) {
-        if (error.name === 'NotFoundError') return null;
-        throw error;
-      }
-      const file = await fileHandle.getFile();
-      if (file.size === 0) return null;
-      let parsed;
-      try {
-        parsed = JSON.parse(await file.text());
-      } catch (error) {
-        throw new Error(`Il file ${DATA_FILE_NAME} non contiene JSON valido.`);
-      }
-      return getDataFilePayload(parsed);
+    async function readRosterFromDatabase() {
+      const { data, error } = await supabaseClient
+        .from(ROSTER_TABLE)
+        .select('id_text:id::text,categoria,cognome,nome,matricola')
+        .order('id', { ascending: true });
+      if (error) throw error;
+      return (data || []).map(normalizeCadetRecord);
     }
 
-    async function writeDataFolderFile(handle, serializedData) {
-      const fileHandle = await handle.getFileHandle(DATA_FILE_NAME, { create: true });
-      const writable = await fileHandle.createWritable();
-      try {
-        await writable.write(serializedData);
-        await writable.close();
-      } catch (error) {
-        await writable.abort();
-        throw error;
+    async function removeEmbeddedRoster(row, payload) {
+      const { data, error } = await supabaseClient
+        .from(DATA_TABLE)
+        .update({
+          data: payload,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', DATA_ROW_ID)
+        .eq('updated_at', row.updated_at)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        throw new Error('I dati condivisi sono cambiati durante la migrazione. Sincronizza e riprova.');
       }
     }
 
-    function scheduleDataFolderSave() {
-      if (!dataFolderReady || !dataFolderHandle) return;
-      clearTimeout(dataFolderSaveTimer);
-      const targetHandle = dataFolderHandle;
-      dataFolderSaveTimer = setTimeout(() => {
-        const snapshot = serializeDataFile();
-        updateSaveStatus('● Salvataggio cartella…', true);
-        dataFolderSaveQueue = dataFolderSaveQueue
-          .then(() => writeDataFolderFile(targetHandle, snapshot))
-          .then(() => {
-            if (dataFolderHandle === targetHandle) {
-              updateSaveStatus(`● Salvato in ${DATA_FOLDER_NAME}`);
-            }
-          })
-          .catch(error => {
-            console.error('Errore salvataggio archivio locale:', error);
-            if (dataFolderHandle === targetHandle) {
-              updateSaveStatus('● Errore archivio locale');
-              showToast(`Errore nel salvataggio in ${DATA_FILE_NAME}. La copia nel browser è ancora disponibile.`);
-            }
-          });
-      }, 350);
-    }
-
-    async function flushDataFolderSave() {
-      if (dataFolderSaveTimer) {
-        clearTimeout(dataFolderSaveTimer);
-        dataFolderSaveTimer = null;
+    async function syncFromDatabase(migrateIfEmpty = false) {
+      if (!supabaseClient || !currentUser) {
+        throw new Error('Effettua l’accesso a Supabase prima di sincronizzare.');
       }
-      if (!dataFolderReady || !dataFolderHandle) return;
-      const targetHandle = dataFolderHandle;
-      const snapshot = serializeDataFile();
-      dataFolderSaveQueue = dataFolderSaveQueue.then(() => writeDataFolderFile(targetHandle, snapshot));
-      await dataFolderSaveQueue;
-      if (dataFolderHandle === targetHandle) {
-        updateSaveStatus(`● Salvato in ${DATA_FOLDER_NAME}`);
+      updateSaveStatus('● Lettura database…', true);
+      const roster = await readRosterFromDatabase();
+      let row = await readSharedState();
+      if (!row && migrateIfEmpty && legacyStateFound) {
+        const legacyState = remapCadetReferences(state, roster);
+        const { error } = await supabaseClient.from(DATA_TABLE).insert({
+          id: DATA_ROW_ID,
+          data: legacyState
+        });
+        if (error && error.code !== '23505') throw error;
+        row = await readSharedState();
+        if (!row) throw new Error('Impossibile inizializzare l’archivio condiviso.');
       }
-    }
-
-    function renderDataPersistence() {
-      const button = document.getElementById('btnDataFolder');
-      if (button) {
-        button.textContent = dataFolderReady ? `📂 ${DATA_FOLDER_NAME}` : '📁 Cartella dati';
-      }
-    }
-
-    async function restoreSavedDataFolder() {
-      if (!window.indexedDB || !window.showDirectoryPicker) return;
-      const handle = await getStoredDataFolderHandle();
-      if (!handle) {
-        updateSaveStatus('● Solo browser');
-        return;
-      }
-      dataFolderHandle = handle;
-      const permission = await handle.queryPermission({ mode: 'readwrite' });
-      if (permission !== 'granted') {
-        updateSaveStatus('● Ricollega cartella');
-        showToast('Ricollega la cartella dati per caricare e salvare il file locale.');
-        return;
-      }
-      const payload = await readDataFolderFile(handle);
-      if (payload) {
-        applyLoadedData(payload);
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        } catch (error) {
-          console.error('Impossibile aggiornare la copia nel browser:', error);
-          showToast('Archivio caricato dalla cartella, ma la copia nel browser non è stata aggiornata.');
-        }
-      }
-      dataFolderReady = true;
-      if (!payload) await flushDataFolderSave();
-      updateSaveStatus(`● Salvato in ${DATA_FOLDER_NAME}`);
-      renderDataPersistence();
-    }
-
-    async function selectDataFolder() {
-      if (!window.showDirectoryPicker) {
-        showToast('Il browser non supporta la scrittura diretta nelle cartelle. Usa Chrome o Edge aggiornati.');
-        return;
-      }
-      try {
-        await flushDataFolderSave();
-        const parentHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-        const handle = parentHandle.name === DATA_FOLDER_NAME
-          ? parentHandle
-          : await parentHandle.getDirectoryHandle(DATA_FOLDER_NAME, { create: true });
-        const permission = await handle.requestPermission({ mode: 'readwrite' });
-        if (permission !== 'granted') {
-          showToast('Permesso di scrittura negato: la cartella dati non è stata collegata.');
-          return;
-        }
-
-        const payload = await readDataFolderFile(handle);
-        if (payload && !window.confirm(`La cartella ${DATA_FOLDER_NAME} contiene già un archivio. Vuoi caricarlo? I dati attualmente aperti nel browser saranno sostituiti.`)) {
-          return;
-        }
-
-        await storeDataFolderHandle(handle);
-        dataFolderHandle = handle;
-        dataFolderReady = true;
-        if (payload) {
-          const currentCache = localStorage.getItem(STORAGE_KEY);
-          if (currentCache) localStorage.setItem(`${STORAGE_KEY}_BEFORE_FOLDER_IMPORT`, currentCache);
-          applyLoadedData(payload);
-          saveState();
-          await flushDataFolderSave();
-        } else {
-          await flushDataFolderSave();
-        }
-
-        renderDataPersistence();
+      if (!row && migrateIfEmpty) {
+        remoteDataReady = false;
+        updateSaveStatus('● Importa archivio iniziale');
+        showInitialDataStep();
         renderHub();
         renderBoard();
         renderRoster();
         renderGuardView();
         renderConsegneView();
-        showToast(`Archivio collegato: tutti i dati sono salvati in ${DATA_FOLDER_NAME}/${DATA_FILE_NAME}.`);
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-        console.error('Errore collegamento cartella dati:', error);
-        dataFolderReady = false;
-        updateSaveStatus('● Errore cartella dati');
-        showToast(`Impossibile collegare la cartella dati: ${error.message || 'errore di accesso'}. La copia nel browser è conservata.`);
+        return false;
       }
-    }
-
-    async function syncFromDatabase() {
-      if (!getAuthToken()) return;
-      if (dataFolderReady && dataFolderHandle) {
-        const payload = await readDataFolderFile(dataFolderHandle);
-        if (!payload) throw new Error(`Il file ${DATA_FILE_NAME} non contiene dati.`);
-        applyLoadedData(payload);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } else {
-        loadState();
+      if (!row || !row.data || typeof row.data !== 'object' || Array.isArray(row.data)) {
+        throw new Error('Archivio Supabase vuoto o non valido.');
+      }
+      const hadEmbeddedRoster = Object.prototype.hasOwnProperty.call(row.data, 'cadets');
+      const applicationData = remapCadetReferences(row.data, roster);
+      applyLoadedData(applicationData, roster);
+      if (hadEmbeddedRoster) {
+        await removeEmbeddedRoster(row, applicationData);
+      }
+      remoteDataReady = true;
+      try {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch (error) {
+        console.warn('Impossibile rimuovere la vecchia cache locale:', error);
       }
       renderHub();
       renderBoard();
       renderRoster();
       renderGuardView();
       renderConsegneView();
-      updateSaveStatus(dataFolderReady ? `● Archivio ${DATA_FOLDER_NAME}` : '● Solo browser');
-      showToast(dataFolderReady ? 'Dati ricaricati dalla cartella locale.' : 'Dati aggiornati dalla memoria locale del browser.');
+      updateSaveStatus('● Supabase');
+      if (!migrateIfEmpty) showToast('Dati aggiornati da Supabase.');
+      return true;
+    }
+
+    async function importInitialDataset(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const errorBox = document.getElementById('authErrorBox');
+      try {
+        if (!supabaseClient || !currentUser) {
+          throw new Error('Effettua l’accesso a Supabase prima di importare il dataset.');
+        }
+        const payload = getDataFilePayload(JSON.parse(await file.text()));
+        const roster = await readRosterFromDatabase();
+        const applicationData = remapCadetReferences(payload, roster);
+        const { error } = await supabaseClient.from(DATA_TABLE).insert({
+          id: DATA_ROW_ID,
+          data: applicationData
+        });
+        if (error && error.code === '23505') {
+          await syncFromDatabase();
+          clearLegacyAuthData();
+          checkAuthGate(true);
+          showToast('Il database era già inizializzato: il dataset non è stato importato né sovrascritto.');
+          return;
+        }
+        if (error) throw error;
+        const loaded = await syncFromDatabase();
+        if (!loaded) throw new Error('Il dataset è stato caricato ma non è stato possibile rileggerlo.');
+        clearLegacyAuthData();
+        checkAuthGate(true);
+        showToast('Dati applicativi importati; roster letto da public.allievi.');
+      } catch (error) {
+        console.error('Errore importazione iniziale Supabase:', error);
+        if (errorBox) {
+          errorBox.textContent = error.message || 'Impossibile importare il dataset iniziale.';
+          errorBox.style.display = 'block';
+        }
+      } finally {
+        event.target.value = '';
+      }
     }
 
     async function manualSyncFromDatabase() {
       try {
+        await flushDatabaseSave();
         await syncFromDatabase();
       } catch (error) {
-        console.error('Errore sincronizzazione archivio locale:', error);
-        showToast(`Impossibile ricaricare i dati: ${error.message || 'errore di lettura'}.`);
+        console.error('Errore sincronizzazione Supabase:', error);
+        showToast(`Impossibile sincronizzare i dati: ${error.message || 'errore di lettura'}.`);
+      }
+    }
+
+    function enqueueDatabaseSave(snapshot) {
+      const applicationData = createSharedDataSnapshot(snapshot);
+      const write = remoteSaveQueue.then(async () => {
+        const { error } = await supabaseClient.from(DATA_TABLE).upsert({
+          id: DATA_ROW_ID,
+          data: applicationData,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+        if (error) throw error;
+        remoteSaveError = null;
+        updateSaveStatus('● Salvato su Supabase');
+      });
+      remoteSaveQueue = write.catch(error => {
+        remoteSaveError = error;
+        console.error('Errore salvataggio Supabase:', error);
+        updateSaveStatus('● Errore database');
+        showToast(`Errore nel salvataggio su Supabase: ${error.message || 'errore di connessione'}.`);
+      });
+      return write;
+    }
+
+    async function flushDatabaseSave() {
+      if (remoteSaveTimer) {
+        clearTimeout(remoteSaveTimer);
+        remoteSaveTimer = null;
+        if (remoteDataReady) {
+          await enqueueDatabaseSave(JSON.parse(JSON.stringify(state)));
+        }
+      } else {
+        await remoteSaveQueue;
+        if (remoteSaveError) throw remoteSaveError;
       }
     }
 
     function saveState() {
-      let browserSaved = false;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        browserSaved = true;
-      } catch (error) {
-        console.error('Errore salvataggio copia browser:', error);
-        showToast('Impossibile salvare la copia nel browser.');
+      if (!remoteDataReady || !supabaseClient) {
+        updateSaveStatus('● Database non pronto');
+        return;
       }
-      if (dataFolderReady && dataFolderHandle) {
-        scheduleDataFolderSave();
-      } else if (browserSaved) {
-        updateSaveStatus('● Salvato nel browser');
-      }
+      clearTimeout(remoteSaveTimer);
+      updateSaveStatus('● Salvataggio Supabase…', true);
+      remoteSaveTimer = setTimeout(() => {
+        remoteSaveTimer = null;
+        enqueueDatabaseSave(JSON.parse(JSON.stringify(state))).catch(() => {});
+      }, 350);
     }
 
     /* ================= NAVIGAZIONE, OROLOGIO E STAMPA ================= */
@@ -1101,7 +1166,7 @@
               <span style="font-size:11px; color:var(--gold-400); margin-left:6px;">[Sq. ${getCadetSquad(c.id)}]</span>
               <div style="margin-top:4px;"><span class="badge ${badgeClass}">${escapeHtml(st.label)}</span></div>
             </div>
-            <button class="btn btn-sm btn-gold" onclick="openAssignModal(${c.id})">+ Lavagna</button>
+            <button class="btn btn-sm btn-gold" onclick="openAssignModal('${escapeHtml(c.id)}')">+ Lavagna</button>
           </div>
         `;
       }).join('');
@@ -1255,7 +1320,7 @@
       sel.innerHTML = filtered.map(c =>
         `<option value="${c.id}">${escapeHtml(c.cognome)} ${escapeHtml(c.nome)} — [${escapeHtml(c.categoria)}]</option>`
       ).join('');
-      if (preselectCadetId) {
+      if (preselectCadetId !== null && preselectCadetId !== undefined) {
         sel.value = String(preselectCadetId);
       } else if (filtered.length > 0) {
         sel.selectedIndex = 0;
@@ -1263,7 +1328,7 @@
     }
 
     function saveAssignment() {
-      const cadetId = parseInt(document.getElementById('assignCadetSelect').value, 10);
+      const cadetId = document.getElementById('assignCadetSelect').value;
       const colId = document.getElementById('assignColSelect').value;
       const note = document.getElementById('assignNoteInput').value.trim();
 
@@ -1344,9 +1409,9 @@
             </td>
             <td><span class="badge ${badgeClass}">${escapeHtml(st.label)}</span></td>
             <td style="text-align:right; white-space:nowrap;">
-              <button class="btn btn-sm" onclick="openCadetModal(${c.id})">Modifica</button>
-              <button class="btn btn-sm btn-gold" onclick="openAssignModal(${c.id})">+ Lavagna</button>
-              <button class="btn btn-sm btn-red" onclick="requestDeleteCadet(${c.id})">✕</button>
+              <button class="btn btn-sm" onclick="openCadetModal('${escapeHtml(c.id)}')">Modifica</button>
+              <button class="btn btn-sm btn-gold" onclick="openAssignModal('${escapeHtml(c.id)}')">+ Lavagna</button>
+              <button class="btn btn-sm btn-red" onclick="requestDeleteCadet('${escapeHtml(c.id)}')">✕</button>
             </td>
           </tr>
         `;
@@ -1355,8 +1420,8 @@
 
     function openCadetModal(cadetId = null) {
       populateCategoryFilters();
-      if (cadetId) {
-        const c = state.cadets.find(x => x.id === cadetId);
+      if (cadetId !== null && cadetId !== undefined) {
+        const c = state.cadets.find(x => x.id === normalizeCadetId(cadetId));
         if (!c) return;
         document.getElementById('cadetModalTitle').textContent = 'Modifica Scheda Allievo';
         document.getElementById('editCadetId').value = c.id;
@@ -1375,7 +1440,8 @@
       document.getElementById('cadetModal').classList.add('open');
     }
 
-    function saveCadet() {
+    async function saveCadet() {
+      if (cadetSaveInProgress) return;
       const idRaw = document.getElementById('editCadetId').value;
       const categoria = document.getElementById('editCadetCat').value.trim().toUpperCase();
       const cognome = document.getElementById('editCadetSurname').value.trim();
@@ -1387,43 +1453,87 @@
         return;
       }
 
-      if (idRaw) {
-        const c = state.cadets.find(x => x.id === parseInt(idRaw, 10));
-        if (c) {
-          c.categoria = categoria;
-          c.cognome = cognome;
-          c.nome = nome;
-          c.matricola = matricola;
-        }
-      } else {
-        const maxId = state.cadets.reduce((m, x) => Math.max(m, x.id), 0);
-        state.cadets.push({ id: maxId + 1, categoria, cognome, nome, matricola });
+      if (!supabaseClient || !currentUser || !remoteDataReady) {
+        showToast('Accedi a Supabase prima di salvare l’allievo.');
+        return;
       }
 
-      saveState();
-      closeModal('cadetModal');
-      renderRoster();
-      renderHub();
-      showToast('Scheda allievo salvata.');
-    }
+      cadetSaveInProgress = true;
+      try {
+        const values = {
+          categoria,
+          cognome,
+          nome,
+          matricola: matricola || null
+        };
+        if (idRaw) {
+          const cadetId = normalizeCadetId(idRaw);
+          const { data, error } = await supabaseClient
+            .from(ROSTER_TABLE)
+            .update(values)
+            .eq('id', cadetId)
+            .select('id_text:id::text')
+            .maybeSingle();
+          if (error) throw error;
+          if (!data) throw new Error('Allievo non trovato nella tabella public.allievi.');
+        } else {
+          const maxId = state.cadets.reduce((max, cadet) => {
+            const id = BigInt(cadet.id);
+            return id > max ? id : max;
+          }, BigInt(0));
+          const id = (maxId + BigInt(1)).toString();
+          const { error } = await supabaseClient
+            .from(ROSTER_TABLE)
+            .insert(Object.assign({ id }, values));
+          if (error) throw error;
+        }
 
-    function requestDeleteCadet(cadetId) {
-      const c = state.cadets.find(x => x.id === cadetId);
-      if (!c) return;
-      openConfirmModal(`Eliminare dall'elenco l'allievo ${c.cognome} ${c.nome} (${c.categoria})?`, function() {
-        state.cadets = state.cadets.filter(x => x.id !== cadetId);
-        state.entries = state.entries.filter(e => e.cadetId !== cadetId);
-        SQUAD_NAMES.forEach(sq => {
-          state.squads[sq] = (state.squads[sq] || []).filter(id => id !== cadetId);
-        });
-        state.inquadratori = (state.inquadratori || []).filter(id => id !== cadetId);
-        state.piscinaBrevettati = (state.piscinaBrevettati || []).filter(id => id !== cadetId);
-        state.infermieri = (state.infermieri || []).filter(id => id !== cadetId);
-        saveState();
+        state.cadets = await readRosterFromDatabase();
+        closeModal('cadetModal');
         renderRoster();
         renderHub();
         renderBoard();
-        showToast('Allievo rimosso dal ruolo.');
+        showToast('Scheda allievo salvata.');
+      } catch (error) {
+        console.error('Errore salvataggio allievo su Supabase:', error);
+        showToast(`Impossibile salvare l’allievo: ${error.message || 'errore di database'}.`);
+      } finally {
+        cadetSaveInProgress = false;
+      }
+    }
+
+    function requestDeleteCadet(cadetId) {
+      const normalizedId = normalizeCadetId(cadetId);
+      const c = state.cadets.find(x => x.id === normalizedId);
+      if (!c) return;
+      openConfirmModal(`Eliminare dall'elenco l'allievo ${c.cognome} ${c.nome} (${c.categoria})?`, async function() {
+        try {
+          const { data, error } = await supabaseClient
+            .from(ROSTER_TABLE)
+            .delete()
+            .eq('id', normalizedId)
+            .select('id_text:id::text')
+            .maybeSingle();
+          if (error) throw error;
+          if (!data) throw new Error('Allievo non trovato nella tabella public.allievi.');
+
+          state.cadets = state.cadets.filter(x => x.id !== normalizedId);
+          state.entries = state.entries.filter(e => e.cadetId !== normalizedId);
+          SQUAD_NAMES.forEach(sq => {
+            state.squads[sq] = (state.squads[sq] || []).filter(id => id !== normalizedId);
+          });
+          state.inquadratori = (state.inquadratori || []).filter(id => id !== normalizedId);
+          state.piscinaBrevettati = (state.piscinaBrevettati || []).filter(id => id !== normalizedId);
+          state.infermieri = (state.infermieri || []).filter(id => id !== normalizedId);
+          saveState();
+          renderRoster();
+          renderHub();
+          renderBoard();
+          showToast('Allievo rimosso dal ruolo.');
+        } catch (error) {
+          console.error('Errore eliminazione allievo da Supabase:', error);
+          showToast(`Impossibile eliminare l’allievo: ${error.message || 'errore di database'}.`);
+        }
       });
     }
 
@@ -2083,7 +2193,7 @@
         return sel ? sel.value : d.squad;
       });
 
-      const currentSigner = state.currentGuard ? state.currentGuard.signer : 'IL COMANDANTE ALLA CLASSE\n(C.C. Gianluca PISANI)';
+      const currentSigner = state.currentGuard ? state.currentGuard.signer : '';
       const previousGuard = state.currentGuard;
       const nextGuard = buildGuardSheetFromConfig(argomento, startIso, endIso, variant, daySquads, currentSigner);
       nextGuard.matrix = buildRotatedGuardMatrix(previousGuard, nextGuard.days);
@@ -2214,7 +2324,7 @@
                   <div class="squad-member-actions">
                     <button class="btn btn-sm" onclick="moveSpecialUnitMember('${u.key}', ${idx}, -1)" title="Sposta su">↑</button>
                     <button class="btn btn-sm" onclick="moveSpecialUnitMember('${u.key}', ${idx}, 1)" title="Sposta giù">↓</button>
-                    <button class="btn btn-sm btn-red" onclick="removeSpecialUnitMember('${u.key}', ${cid})" title="Rimuovi dall'aliquota">✕</button>
+                    <button class="btn btn-sm btn-red" onclick="removeSpecialUnitMember('${u.key}', '${escapeHtml(cid)}')" title="Rimuovi dall'aliquota">✕</button>
                   </div>
                 </div>
               `;
@@ -2242,7 +2352,7 @@
     function addSpecialUnitMember(unitKey) {
       const sel = document.getElementById('addSpecialSelect_' + unitKey);
       if (!sel || !sel.value) return;
-      const cid = parseInt(sel.value, 10);
+      const cid = sel.value;
       if (!cid) return;
 
       if (!Array.isArray(state[unitKey])) state[unitKey] = [];
@@ -2261,7 +2371,8 @@
     }
 
     function removeSpecialUnitMember(unitKey, cid) {
-      state[unitKey] = (state[unitKey] || []).filter(id => id !== cid);
+      const normalizedId = normalizeCadetId(cid);
+      state[unitKey] = (state[unitKey] || []).filter(id => id !== normalizedId);
       saveState();
       renderSpecialUnitsEditor();
       renderRoster();
@@ -2308,7 +2419,7 @@
                   <div class="squad-member-actions">
                     <button class="btn btn-sm" onclick="moveSquadMember('${sqName}', ${idx}, -1)" title="Sposta su">↑</button>
                     <button class="btn btn-sm" onclick="moveSquadMember('${sqName}', ${idx}, 1)" title="Sposta giù">↓</button>
-                    <button class="btn btn-sm btn-red" onclick="removeSquadMember('${sqName}', ${cid})" title="Rimuovi dalla squadra">✕</button>
+                    <button class="btn btn-sm btn-red" onclick="removeSquadMember('${sqName}', '${escapeHtml(cid)}')" title="Rimuovi dalla squadra">✕</button>
                   </div>
                 </div>
               `;
@@ -2336,7 +2447,7 @@
     function addSquadMember(sqName) {
       const sel = document.getElementById('addSqSelect_' + sqName);
       if (!sel || !sel.value) return;
-      const cid = parseInt(sel.value, 10);
+      const cid = sel.value;
       if (!cid) return;
 
       SQUAD_NAMES.forEach(s => {
@@ -2350,7 +2461,8 @@
     }
 
     function removeSquadMember(sqName, cid) {
-      state.squads[sqName] = (state.squads[sqName] || []).filter(id => id !== cid);
+      const normalizedId = normalizeCadetId(cid);
+      state.squads[sqName] = (state.squads[sqName] || []).filter(id => id !== normalizedId);
       saveState();
       renderSquadsEditor();
     }
@@ -2377,7 +2489,7 @@
 
     function requestReloadDefaultSquads() {
       openConfirmModal('Vuoi ricaricare l\'organico predefinito delle 8 squadre di guardia (da ALFA a HOTEL)?', function() {
-        state.squads = buildDefaultSquads();
+        state.squads = buildEmptySquads();
         saveState();
         renderSquadsEditor();
         renderRoster();
@@ -2529,7 +2641,7 @@
           area: 'AREA MARESCIALLI',
           dateLabel: new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
           subtitle: '28° N.MRS - CONSEGNE GIORNALIERE - ANUBIS',
-          signer: state.currentConsegne ? state.currentConsegne.signer : 'IL COMANDANTE ALLA CLASSE\n(C.C. Gianluca PISANI)',
+          signer: state.currentConsegne ? state.currentConsegne.signer : '',
           rows: [
             { type: 'normal', time: '06:45', activity: 'SVEGLIA', participants: 'TUTTO IL CORSO', location: 'P.A.2' }
           ],
@@ -2677,7 +2789,14 @@
       showToast('Mattinale copiato negli appunti!');
     }
 
-    function exportBackupJSON() {
+    async function exportBackupJSON() {
+      try {
+        await flushDatabaseSave();
+      } catch (error) {
+        console.error('Errore salvataggio prima del backup:', error);
+        showToast('Backup annullato: le ultime modifiche non sono state salvate su Supabase.');
+        return;
+      }
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2685,48 +2804,6 @@
       a.download = 'SGA_28Corso_Completo_' + new Date().toISOString().slice(0, 10) + '.json';
       a.click();
       URL.revokeObjectURL(url);
-    }
-
-    function importBackupJSON(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          const payload = getDataFilePayload(parsed);
-          if (payload && Array.isArray(payload.cadets)) {
-            state.cadets = payload.cadets;
-            state.columns = payload.columns || JSON.parse(JSON.stringify(BOARD_COLUMNS));
-            state.entries = payload.entries || [];
-            state.squads = buildDefaultSquads();
-            if (payload.squads) {
-              SQUAD_NAMES.forEach(sq => {
-                if (Array.isArray(payload.squads[sq])) state.squads[sq] = payload.squads[sq];
-              });
-            }
-            state.inquadratori = Array.isArray(payload.inquadratori) ? payload.inquadratori : [];
-            state.piscinaBrevettati = Array.isArray(payload.piscinaBrevettati) ? payload.piscinaBrevettati : [];
-            state.infermieri = Array.isArray(payload.infermieri) ? payload.infermieri : buildDefaultInfermieri(state.cadets);
-            if (payload.currentGuard) state.currentGuard = payload.currentGuard;
-            if (Array.isArray(payload.guardArchive)) state.guardArchive = payload.guardArchive;
-            if (payload.currentConsegne) state.currentConsegne = payload.currentConsegne;
-            if (Array.isArray(payload.consegneArchive)) state.consegneArchive = payload.consegneArchive;
-            saveState();
-            renderHub();
-            renderBoard();
-            renderRoster();
-            renderGuardView();
-            renderConsegneView();
-            showToast('Backup completo caricato con successo!');
-          } else {
-            showToast('File JSON non valido.');
-          }
-        } catch (err) {
-          showToast('Errore durante la lettura del file JSON.');
-        }
-      };
-      reader.readAsText(file);
     }
 
     function exportCSV() {
@@ -2746,17 +2823,24 @@
     }
 
     function requestResetToDefault() {
-      openConfirmModal('Ripristinare tutti i dati originali e svuotare lavagna e archivi anche nei dati locali?', function() {
-        localStorage.removeItem(STORAGE_KEY);
+      openConfirmModal('Svuotare i dati applicativi condivisi? Il roster in public.allievi resterà invariato.', async function() {
+        const roster = state.cadets;
         initDefaultState();
+        state.cadets = roster;
         renderHub();
         renderBoard();
         renderRoster();
         renderGuardView();
         renderConsegneView();
         generateReportText();
-        saveState(true);
-        showToast('Dati originali ripristinati e salvati localmente.');
+        saveState();
+        try {
+          await flushDatabaseSave();
+          showToast('Dati applicativi svuotati; roster Supabase invariato.');
+        } catch (error) {
+          console.error('Errore ripristino dati Supabase:', error);
+          showToast(`Ripristino non salvato su Supabase: ${error.message || 'errore di connessione'}.`);
+        }
       });
     }
 
@@ -2775,15 +2859,33 @@
     /* ================= AVVIO BLINDATO DELL'APPLICAZIONE ================= */
     async function bootstrapApp() {
       try {
-        checkAuthGate();
+        checkAuthGate(false);
         loadState();
-        renderDataPersistence();
-        try {
-          await restoreSavedDataFolder();
-        } catch (error) {
-          console.error('Errore caricamento cartella dati:', error);
-          updateSaveStatus('● Errore lettura cartella');
-          showToast(`Impossibile leggere l’archivio locale: ${error.message || 'errore di accesso'}. Uso la copia del browser.`);
+        const isConfigured = initializeSupabase();
+        if (isConfigured) {
+          supabaseClient.auth.onAuthStateChange((event, session) => {
+            currentUser = session ? session.user : null;
+            if (event === 'SIGNED_OUT') {
+              remoteDataReady = false;
+              checkAuthGate(false);
+            }
+          });
+          const { data, error } = await supabaseClient.auth.getSession();
+          if (error) throw error;
+          if (data.session) {
+            currentUser = data.session.user;
+            try {
+              const hasData = await syncFromDatabase(true);
+              clearLegacyAuthData();
+              if (hasData) checkAuthGate(true);
+            } catch (error) {
+              currentUser = null;
+              remoteDataReady = false;
+              console.error('Errore caricamento dati Supabase:', error);
+              updateSaveStatus('● Errore database');
+              showToast(`Impossibile caricare i dati da Supabase: ${error.message || 'errore di connessione'}.`);
+            }
+          }
         }
         renderCourseCrests();
         updateClock();
@@ -2796,6 +2898,8 @@
 
       } catch (err) {
         console.error('Errore avvio SGA:', err);
+        updateSaveStatus('● Errore database');
+        showToast(`Impossibile avviare la connessione Supabase: ${err.message || 'errore di configurazione'}.`);
       }
     }
 
