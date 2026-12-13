@@ -49,7 +49,9 @@ Nuovi allievi ricevono un ID calcolato dall'applicazione e sono creati con `INSE
 
 Se `sga_app_data` o un vecchio file JSON contiene ancora `cadets`, SGA non li inserisce in `allievi`. Usa i record legacy solo per riconciliare i riferimenti di squadre e incarichi: prima abbina gli ID esatti, poi una `matricola` non vuota solo quando è univoca in entrambi gli insiemi. Se un riferimento non è riconciliabile senza ambiguità, la migrazione si interrompe senza salvare modifiche. Dopo una riconciliazione valida, `cadets` viene rimosso dalla riga JSONB con un aggiornamento condizionato alla versione letta. I normali salvataggi JSONB escludono sempre il roster.
 
-Se la riga condivisa non esiste, la schermata iniziale può importare un vecchio backup o il file iniziale privato, ma soltanto per gli altri dati applicativi: gli allievi contenuti nel file non vengono copiati nella tabella. L'import crea la riga JSONB con `INSERT` e rifiuta una riga già esistente. Non copiare l'artefatto d'importazione nel repository, in un file SQL o in un altro file destinato a GitHub.
+Se la riga condivisa non esiste, dopo l'accesso puoi inizializzarla con i valori applicativi vuoti oppure importare un vecchio backup JSON di SGA. Entrambe le opzioni usano `INSERT` sulla sola riga `id = 'shared'`; se la riga è già stata creata, SGA la rilegge senza sovrascriverla. Il roster viene sempre letto da `public.allievi` e non viene modificato da queste operazioni. Un backup può contenere `cadets`: SGA non li inserisce in `allievi`, ma usa i record legacy solo per riconciliare i riferimenti di squadre e incarichi.
+
+Non copiare l'artefatto d'importazione privato nel repository, in un file SQL o in un altro file destinato a GitHub.
 
 La vecchia cache browser viene eliminata soltanto dopo una lettura riuscita dal database; i vecchi file nella cartella `SGA_Dati` non vengono cancellati automaticamente. La rimozione dal codice corrente non riscrive la cronologia: i dati contenuti in commit precedenti restano nella storia Git.
 
