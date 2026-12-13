@@ -954,6 +954,53 @@
       return true;
     }
 
+    async function initializeEmptySharedData() {
+      const errorBox = document.getElementById('authErrorBox');
+      const button = document.getElementById('initializeEmptyDataButton');
+      if (!supabaseClient || !currentUser) {
+        if (errorBox) {
+          errorBox.textContent = 'Effettua l’accesso a Supabase prima di inizializzare i dati.';
+          errorBox.style.display = 'block';
+        }
+        return;
+      }
+
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Inizializzazione in corso...';
+      }
+      if (errorBox) errorBox.style.display = 'none';
+
+      try {
+        const roster = await readRosterFromDatabase();
+        const applicationData = remapCadetReferences(createSharedDataSnapshot(state), roster);
+        const { error } = await supabaseClient.from(DATA_TABLE).insert({
+          id: DATA_ROW_ID,
+          data: applicationData
+        });
+        if (error && error.code !== '23505') throw error;
+
+        const loaded = await syncFromDatabase();
+        if (!loaded) throw new Error('Impossibile inizializzare l’archivio condiviso.');
+        clearLegacyAuthData();
+        checkAuthGate(true);
+        showToast(error
+          ? 'Archivio già presente: dati caricati senza sovrascriverli.'
+          : 'Archivio vuoto inizializzato; roster letto da public.allievi.');
+      } catch (error) {
+        console.error('Errore inizializzazione archivio Supabase:', error);
+        if (errorBox) {
+          errorBox.textContent = error.message || 'Impossibile inizializzare l’archivio condiviso.';
+          errorBox.style.display = 'block';
+        }
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'Inizia con archivio vuoto';
+        }
+      }
+    }
+
     async function importInitialDataset(event) {
       const file = event.target.files[0];
       if (!file) return;

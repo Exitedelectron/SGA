@@ -36,10 +36,13 @@
 
       <div id="initialDataStep" style="display:none;">
         <p style="font-size:12px; color:var(--text-muted); line-height:1.55; margin:12px 0;">
-          I dati applicativi condivisi non sono ancora inizializzati. Il roster viene letto dalla tabella public.allievi; importa qui solo gli altri dati applicativi. Gli allievi contenuti nel file non vengono copiati nella tabella.
+          I dati applicativi condivisi non sono ancora inizializzati. Il roster viene letto da public.allievi. Puoi importare un vecchio archivio SGA oppure iniziare con dati applicativi vuoti; nessuna delle due opzioni modifica il roster.
         </p>
-        <label class="btn btn-gold" style="width:100%; justify-content:center; cursor:pointer;">
-          Importa dati applicativi (.JSON)
+        <button id="initializeEmptyDataButton" type="button" class="btn btn-gold" onclick="initializeEmptySharedData()" style="width:100%; justify-content:center; margin-bottom:8px;">
+          Inizia con archivio vuoto
+        </button>
+        <label class="btn btn-sm" style="width:100%; justify-content:center; cursor:pointer;">
+          Importa backup SGA (.JSON)
           <input type="file" accept=".json" style="display:none" onchange="importInitialDataset(event)">
         </label>
         <button type="button" class="btn btn-sm" onclick="logoutSession()" style="width:100%; justify-content:center; margin-top:8px;">
