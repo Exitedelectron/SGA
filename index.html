@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SGA — Sistema Gestione Allievi | 28° Corso Allievi Marescialli M.M.</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ================= SCHERMATA DI ACCESSO RISERVATA ================= -->
+  <div id="authGate" class="auth-overlay no-print">
+    <div class="auth-card">
+      <div class="auth-crest">
+        <img src="8431dbf5-f107-4a07-83ac-aab3895e554a.jpg" alt="Stemma 28° Corso ANUBIS" onerror="this.style.display='none'">
+      </div>
+      <div class="auth-title">SGA — ACCESSO RISERVATO</div>
+      <div class="auth-subtitle">28° Corso Allievi Marescialli • Segreteria</div>
+
+      <div id="authErrorBox" class="auth-error">Credenziali non valide. Accesso negato.</div>
+
+      <form onsubmit="handleLoginSubmit(event)">
+        <div class="form-group">
+          <label for="loginUserInput">Utente Autorizzato</label>
+          <input type="text" id="loginUserInput" placeholder="Inserisci username..." autocomplete="username" required style="width:100%;">
+        </div>
+        <div class="form-group">
+          <label for="loginPassInput">Password</label>
+          <input type="password" id="loginPassInput" placeholder="Inserisci password..." autocomplete="current-password" required style="width:100%;">
+        </div>
+        <button type="submit" class="btn btn-gold" style="width:100%; justify-content:center; padding:10px; font-size:13px; margin-top:6px;">
+          Accedi al Sistema
+        </button>
+      </form>
+
+      <div class="auth-hint">
+        Area protetta riservata al personale della Segreteria 2ª Classe e Comando Corso.<br>
+        Modalità operativa <strong>Locale</strong>.<br>
+        Credenziali iniziali: <strong style="color:var(--gold-400);"></strong> / <strong style="color:var(--gold-400);"></strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= INTESTAZIONE E NAVIGAZIONE PRINCIPALE ================= -->
+  <header class="no-print">
+    <div class="brand">
+      <div class="crest" id="headerCrestContainer" title="Stemma 28° Corso ANUBIS"><img src="8431dbf5-f107-4a07-83ac-aab3895e554a.jpg" alt="Stemma 28° Corso ANUBIS"></div>
+      <div class="brand-text">
+        <h1>SGA — SISTEMA GESTIONE ALLIEVI</h1>
+        <span>28° Corso Allievi Marescialli • Segreteria Corso</span>
+      </div>
+    </div>
+
+    <nav>
+      <button class="tab-btn active" data-tab="hub" onclick="switchTab('hub')">1. Hub &amp; Forza</button>
+      <button class="tab-btn" data-tab="lavagna" onclick="switchTab('lavagna')">2. Lavagna Digitale</button>
+      <button class="tab-btn" data-tab="anagrafica" onclick="switchTab('anagrafica')">3. Anagrafica</button>
+      <button class="tab-btn" data-tab="guardie" onclick="switchTab('guardie')">4. Guardie</button>
+      <button class="tab-btn" data-tab="consegne" onclick="switchTab('consegne')">5. Consegne</button>
+      <button class="tab-btn" data-tab="report" onclick="switchTab('report')">6. Mattinale &amp; Backup</button>
+    </nav>
+
+    <div class="header-meta">
+      <span id="clockDisplay"></span>
+      <button class="btn btn-sm" id="btnDataFolder" onclick="selectDataFolder()" title="Scegli o ricollega la cartella locale dei dati">📁 Cartella dati</button>
+      <button class="btn btn-sm" id="btnSyncCloud" onclick="manualSyncFromDatabase()" title="Ricarica / sincronizza i dati locali">🔄 Sincronizza</button>
+      <span class="save-pill" id="saveStatus">● Locale</span>
+      <button class="btn btn-sm btn-red" onclick="logoutSession()" title="Blocca schermata e richiedi nuovamente login">Esci</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ================= SCHEDA 1: HUB & FORZA EFFETTIVA ================= -->
+    <section id="view-hub" class="view active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Forza Effettiva Corso</div>
+          <div class="kpi-val" id="kpiTotal">0</div>
+          <div class="kpi-sub">Allievi a ruolo</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-label">Presenti in Sede</div>
+          <div class="kpi-val" style="color:var(--green)" id="kpiPresent">0</div>
+          <div class="kpi-sub" id="kpiPresentSub">100.0% della forza effettiva</div>
+        </div>
+        <div class="kpi-card red">
+          <div class="kpi-label">Assenti / Fuori Sede</div>
+          <div class="kpi-val" style="color:var(--red)" id="kpiAbsent">0</div>
+          <div class="kpi-sub">Scalati dalla forza presente</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-label">Esenti / Servizi Interni</div>
+          <div class="kpi-val" style="color:var(--amber)" id="kpiInternal">0</div>
+          <div class="kpi-sub">In sede con annotazione</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Riepilogo Forza per Categoria</div>
+            <span style="font-size:11px; color:var(--text-muted)">Clicca su una categoria per filtrare l'anagrafica</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Categoria</th>
+                  <th>Forza</th>
+                  <th>Presenti</th>
+                  <th>Assenti</th>
+                  <th>Esenti / Int.</th>
+                  <th>Disponibilità</th>
+                </tr>
+              </thead>
+              <tbody id="catSummaryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title">Ricerca Rapida Allievo ("Dove si trova?")</div>
+            </div>
+            <input type="text" id="hubQuickSearch" placeholder="Digita cognome, nome o categoria..." style="width:100%" oninput="renderHubSearch()">
+            <div id="hubSearchResults" class="search-results"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title">Voci Attive sulla Lavagna</div>
+              <button class="btn btn-sm btn-gold" onclick="switchTab('lavagna')">Apri Lavagna →</button>
+            </div>
+            <div id="hubBoardSummary" style="font-size:13px; color:var(--text-muted);"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCHEDA 2: LAVAGNA DIGITALE MOVIMENTI ================= -->
+    <section id="view-lavagna" class="view">
+      <div class="board-toolbar no-print">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button class="btn btn-gold" onclick="openAssignModal()">+ Registra Movimento</button>
+          <input type="text" id="boardFilterInput" placeholder="Filtra nominativo sulla lavagna..." oninput="renderBoard()">
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" onclick="printSection('lavagna')">Stampa Lavagna</button>
+          <button class="btn btn-red" onclick="requestClearEntireBoard()">Svuota Tutta la Lavagna</button>
+        </div>
+      </div>
+
+      <div class="board-section-title">SEZIONE I — ASSENZE, LICENZE, U.F.O., SANITÀ &amp; SERVIZI</div>
+      <div class="board-grid" id="boardGrid1"></div>
+
+      <div class="board-section-title" style="margin-top:22px;">SEZIONE II — ESENZIONI, COMMISSIONI, MISSIONI &amp; VARIE</div>
+      <div class="board-grid" id="boardGrid2"></div>
+    </section>
+
+    <!-- ================= SCHEDA 3: ANAGRAFICA NOMINATIVA ================= -->
+    <section id="view-anagrafica" class="view">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Ruolo Nominativo 28° Corso (<span id="rosterCount">0 / 0</span> allievi)</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-gold" onclick="openCadetModal()">+ Nuovo Allievo</button>
+            <button class="btn" onclick="exportCSV()">Esporta CSV</button>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+          <input type="text" id="rosterSearch" placeholder="Cerca cognome, nome o matricola..." style="flex:1; min-width:220px;" oninput="renderRoster()">
+          <select id="rosterCatFilter" onchange="renderRoster()">
+            <option value="ALL">Tutte le Categorie</option>
+          </select>
+          <select id="rosterStatusFilter" onchange="renderRoster()">
+            <option value="ALL">Tutti gli Stati</option>
+            <option value="PRESENT">Solo Presenti</option>
+            <option value="ABSENT">Solo Assenti / Fuori Sede</option>
+            <option value="INTERNAL">Solo Esenti / Servizi Interni</option>
+          </select>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>N.</th>
+                <th>Categoria</th>
+                <th>Cognome</th>
+                <th>Nome</th>
+                <th>Matricola</th>
+                <th>Squadra</th>
+                <th>Posizione Attuale</th>
+                <th style="text-align:right;">Azioni</th>
+              </tr>
+            </thead>
+            <tbody id="rosterBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCHEDA 4: FOGLI GUARDIE & SQUADRE FISSE ================= -->
+    <section id="view-guardie" class="view">
+      <div class="board-toolbar no-print">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-gold" id="btnSubGuardSheet" onclick="switchGuardSubView('sheet')">Foglio Guardie Settimanale</button>
+          <button class="btn" id="btnSubGuardSquads" onclick="switchGuardSubView('squads')">Composizione Squadre Fisse (Alfa–Hotel)</button>
+          <button class="btn" id="btnSubGuardArchive" onclick="switchGuardSubView('archive')">Archivio Fogli Guardie (<span id="guardArchiveCount">0</span>)</button>
+          <button class="btn" id="btnSubGuardCounts" onclick="switchGuardSubView('counts')">Contatore Guardie</button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;" id="guardSheetActions">
+          <button class="btn btn-gold" id="btnCreateNextGuard" onclick="openNewGuardModal()">+ Settimana Successiva</button>
+          <button class="btn btn-green" id="btnSaveCurrentGuard" onclick="saveCurrentGuardSheet()">Archivia / Salva Foglio</button>
+          <button class="btn" onclick="printSection('guardie')">Stampa Foglio</button>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA A: FOGLIO GUARDIE ATTIVO -->
+      <div id="guardSub-sheet">
+        <div class="panel no-print" style="padding:12px 16px;">
+          <div class="guard-week-navigation">
+            <button class="btn btn-sm" id="guardWeekPrevious" onclick="navigateGuardWeek(-1)">← Settimana precedente</button>
+            <strong id="guardWeekLabel"></strong>
+            <button class="btn btn-sm" id="guardWeekNext" onclick="navigateGuardWeek(1)">Settimana successiva →</button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+              <label style="font-size:12px; color:var(--text-muted);">Dal:</label>
+              <input type="hidden" id="guardStartDateInput">
+              <span class="date-display" id="guardStartDateDisplay"></span>
+              <label style="font-size:12px; color:var(--text-muted);">Al:</label>
+              <input type="hidden" id="guardEndDateInput">
+              <span class="date-display" id="guardEndDateDisplay"></span>
+              <label style="font-size:12px; color:var(--text-muted);">Variante:</label>
+              <input type="text" id="guardVarInput" style="width:95px;" placeholder="VAR. 1" oninput="updateGuardPeriodFromBar()">
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm btn-red" id="btnClearGuardCells" onclick="requestClearGuardCells()">Svuota Caselle Foglio</button>
+            </div>
+          </div>
+          <div style="font-size:11px; color:var(--text-muted); margin:-2px 0 10px;">
+            Periodo settimanale consecutivo: le date sono automatiche; le assegnazioni restano modificabili.
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+            <label style="font-size:12px; color:var(--text-muted);">Intestazione Argomento:</label>
+            <input type="text" id="guardArgomentoInput" style="flex:1; min-width:300px;" oninput="updateGuardMeta()">
+            <label style="font-size:12px; color:var(--text-muted);">Firma Comandante:</label>
+            <input type="text" id="guardSignerInput" style="min-width:220px;" oninput="updateGuardMeta()">
+          </div>
+        </div>
+
+        <div class="doc-paper" id="guardPrintArea">
+          <div class="doc-mil-header">
+            <div>
+              <strong>PER COMPETENZA:</strong><br>
+              SEGRETERIA 2ª CLASSE (raccolta)<br>
+              QUADRO ALLIEVI
+            </div>
+            <div class="doc-mil-center">
+              <strong>SCUOLA SOTTUFFICIALI MARINA MILITARE - TARANTO</strong><br>
+              DIREZIONE CORSI - AREA MARESCIALLI<br>
+              COMANDO CORSI 28° N.MRS
+            </div>
+            <div style="text-align:right;">
+              <strong>PER CONOSCENZA:</strong><br>
+              D.C.A.M.
+            </div>
+          </div>
+
+          <div class="doc-argomento-bar" id="guardArgomentoDisplay"></div>
+
+          <div class="table-wrap">
+            <table class="guard-table" id="guardMatrixTable">
+              <thead id="guardMatrixHead"></thead>
+              <tbody id="guardMatrixBody"></tbody>
+            </table>
+          </div>
+
+          <div class="doc-footer-notes">
+            <div style="font-size:10px; margin-bottom:6px;">
+              <strong>NOTE:</strong><br>
+              - Prendere visione delle disposizioni relative allo svolgimento del servizio di guardia;<br>
+              - Gli inquadratori sono a diretta gestione Comandante 2ª Classe;<br>
+              - La Guardia in Bianco è Franco.
+            </div>
+            <div style="text-align:center; font-weight:800; font-size:11px; margin:8px 0;">
+              NON SONO AMMESSI CAMBI GUARDIA DURANTE LA SETTIMANA IN CORSO E COMUNQUE DOVRANNO ESSERE AUTORIZZATI PER COMPROVATI ED URGENTI MOTIVI.<br>
+              <span style="text-decoration:underline;">NON E' POSSIBILE EFFETTUARE CAMBI GUARDIA CON PERSONALE CONSEGNATO</span>
+            </div>
+            <div class="doc-signature" id="guardSignerDisplay"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA B: COMPOSIZIONE SQUADRE FISSE -->
+      <div id="guardSub-squads" style="display:none;">
+        <!-- REPARTI SPECIALI: SQUADRE INQUADRATORI, BREVETTATI PISCINA E INFERMIERI -->
+        <div class="panel" style="border-top: 3px solid var(--gold-500);">
+          <div class="panel-header">
+            <div class="panel-title">Aliquote Speciali Obbligatorie — Squadre Inquadratori, Brevettati Piscina &amp; Infermieri</div>
+            <span style="font-size:12px; color:var(--text-muted);">
+              Vincolo operativo attivo: solo gli allievi inseriti in questi elenchi possono ricoprire i ruoli <strong>INQUADRATORE (1–5)</strong>, <strong>PISCINA (1–2)</strong> e <strong>INFERMIERE (1–3)</strong>.
+            </span>
+          </div>
+          <div class="squads-grid" style="margin-bottom:0;" id="specialUnitsContainer"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Gestione Squadre di Guardia Ordinarie (Alfa–Hotel)</div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <span style="font-size:12px; color:var(--text-muted);">Organico delle 8 squadre di guardia ordinarie (esclusi ruoli Inquadratori, Piscina e Infermieri).</span>
+              <button class="btn btn-sm btn-gold" onclick="requestReloadDefaultSquads()">Ripristina Squadre Predefinite</button>
+              <button class="btn btn-sm btn-red" onclick="requestClearAllSquads()">Svuota Tutte le Squadre</button>
+            </div>
+          </div>
+          <div class="squads-grid" id="squadsContainer"></div>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA C: ARCHIVIO FOGLI GUARDIE -->
+      <div id="guardSub-archive" style="display:none;">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Archivio Storico Fogli Guardie</div>
+          </div>
+          <div id="guardArchiveList" class="search-results"></div>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA D: CONTATORE GUARDIE PER ALLIEVO -->
+      <div id="guardSub-counts" style="display:none;">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">Conteggio Guardie per Allievo e Ruolo</div>
+              <div id="guardCountsSummary" style="font-size:12px; color:var(--text-muted); margin-top:4px;"></div>
+            </div>
+          </div>
+          <div style="margin-bottom:12px;">
+            <input type="text" id="guardCountsSearch" placeholder="Cerca allievo per cognome, nome, categoria o matricola..." oninput="renderGuardCounts()">
+          </div>
+          <div class="table-wrap">
+            <table class="guard-counts-table">
+              <thead id="guardCountsHead"></thead>
+              <tbody id="guardCountsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCHEDA 5: CONSEGNE GIORNALIERE ================= -->
+    <section id="view-consegne" class="view">
+      <div class="board-toolbar no-print">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-gold" id="btnSubConsEditor" onclick="switchConsSubView('editor')">Foglio Consegne Giornaliero</button>
+          <button class="btn" id="btnSubConsArchive" onclick="switchConsSubView('archive')">Archivio Consegne (<span id="consArchiveCount">0</span>)</button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;" id="consEditorActions">
+          <button class="btn btn-gold" onclick="createNewConsegneSheet(false)">+ Nuovo Vuoto</button>
+          <button class="btn" onclick="createNewConsegneSheet(true)">⧉ Duplica Foglio Corrente</button>
+          <button class="btn btn-green" onclick="saveCurrentConsegneSheet()">Archivia / Salva Consegne</button>
+          <button class="btn" onclick="printSection('consegne')">Stampa Consegne</button>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA A: FOGLIO CONSEGNE EDITABILE -->
+      <div id="consSub-editor">
+        <div class="doc-paper" id="consPrintArea">
+          <div class="cons-doc-header">
+            <div class="cons-crest-badge" id="consegneCrestContainer" title="Stemma 28° Corso ANUBIS"><img src="8431dbf5-f107-4a07-83ac-aab3895e554a.jpg" alt="Stemma 28° Corso ANUBIS"></div>
+            <input class="cons-edit-field cons-title-area" type="text" id="prevConsArea" aria-label="Titolo reparto" oninput="updateConsField('area', this.value)">
+            <input class="cons-edit-field cons-title-date" type="text" id="prevConsDate" aria-label="Data consegne" oninput="updateConsField('dateLabel', this.value)">
+            <input class="cons-edit-field cons-title-sub" type="text" id="prevConsSub" aria-label="Sottotitolo corso o gruppo" oninput="updateConsField('subtitle', this.value)">
+          </div>
+
+          <table class="cons-table">
+            <thead>
+              <tr>
+                <th style="width:13%;">ORARIO</th>
+                <th style="width:31%;">ATTIVITÀ</th>
+                <th style="width:25%;">PARTECIPANTI</th>
+                <th style="width:20%;">LUOGO / NOTE</th>
+                <th class="cons-row-actions no-print" style="width:11%;">AZIONI</th>
+              </tr>
+            </thead>
+            <tbody id="prevConsRowsBody"></tbody>
+          </table>
+
+          <div class="cons-future-title">ATTIVITA' FUTURE</div>
+          <table class="cons-table" style="margin-bottom:12px;">
+            <thead>
+              <tr>
+                <th style="width:16%;">DATA</th>
+                <th style="width:28%;">PERSONALE INTERESSATO</th>
+                <th style="width:45%;">ATTIVITA'</th>
+                <th class="cons-row-actions no-print" style="width:11%;">AZIONI</th>
+              </tr>
+            </thead>
+            <tbody id="prevConsFutureBody"></tbody>
+          </table>
+
+          <div class="cons-notes-block">
+            <div class="cons-block-heading">NOTE:</div>
+            <textarea id="prevConsNotes" class="cons-edit-field cons-edit-textarea cons-block-text" rows="1" aria-label="Note" oninput="updateConsField('notes', this.value); autoResizeConsField(this)"></textarea>
+          </div>
+
+          <div class="cons-notes-block" style="margin-top:10px;">
+            <div class="cons-block-heading">DISPOSIZIONI PERMANENTI:</div>
+            <textarea id="prevConsPermanent" class="cons-edit-field cons-edit-textarea cons-block-text" rows="1" aria-label="Disposizioni permanenti" oninput="updateConsField('permanent', this.value); autoResizeConsField(this)"></textarea>
+          </div>
+
+          <textarea id="prevConsSigner" class="cons-edit-field cons-edit-signer doc-signature" rows="1" aria-label="Firma comandante" oninput="updateConsField('signer', this.value); autoResizeConsField(this)"></textarea>
+
+          <div class="cons-edit-controls no-print">
+            <span>Modifiche salvate automaticamente. Clicca sui campi per modificarli.</span>
+            <div>
+              <button class="btn btn-sm btn-gold" onclick="addConsegneRow('normal')">+ Attività</button>
+              <button class="btn btn-sm" onclick="addConsegneRow('banner')">+ Fascia</button>
+              <button class="btn btn-sm" onclick="addFutureActivityRow()">+ Attività futura</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SOTTO-VISTA B: ARCHIVIO CONSEGNE -->
+      <div id="consSub-archive" style="display:none;">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Archivio Storico Consegne Giornaliere</div>
+          </div>
+          <div id="consArchiveList" class="search-results"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCHEDA 6: MATTINALE TESTUALE E BACKUP JSON ================= -->
+    <section id="view-report" class="view">
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Foglio Forza / Mattinale Giornaliero</div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-gold" onclick="copyReport()">Copia Testo</button>
+              <button class="btn" onclick="generateReportText()">Aggiorna</button>
+            </div>
+          </div>
+          <textarea id="reportOutput" class="report-box" readonly></textarea>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">Salvataggio, Trasferimento &amp; Ripristino</div>
+          </div>
+          <p style="font-size:13px; color:var(--text-muted); line-height:1.55; margin-bottom:14px;">
+            Il backup completo include anagrafica, lavagna digitale, composizione delle squadre fisse, archivio fogli guardie e archivio consegne giornaliere.
+          </p>
+          <div style="background:var(--navy-850); border:1px solid var(--border); border-radius:6px; padding:12px; margin-bottom:14px;">
+            <div style="font-size:12px; font-weight:700; color:var(--gold-400); margin-bottom:6px;">Archivio locale automatico</div>
+            <p style="font-size:12px; color:var(--text-muted); line-height:1.5; margin-bottom:10px;">
+              Scegli una posizione sul computer: il sito userà la cartella <strong>SGA_Dati</strong> e il file <strong>sga-data.json</strong> per salvare tutti i dati. Le modifiche vengono salvate automaticamente; una copia resta anche nel browser.
+            </p>
+            <button class="btn btn-sm btn-gold" onclick="selectDataFolder()">Scegli / ricollega cartella dati</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <button class="btn btn-gold" onclick="exportBackupJSON()">Scarica Backup Completo (.JSON)</button>
+            <label class="btn" style="justify-content:center; cursor:pointer;">
+              Carica Backup da File (.JSON)
+              <input type="file" accept=".json" style="display:none" onchange="importBackupJSON(event)">
+            </label>
+            <hr style="border:0; border-top:1px solid var(--border); margin:8px 0;">
+            <div style="background:var(--navy-850); border:1px solid var(--border); border-radius:6px; padding:12px;">
+              <div style="font-size:12px; font-weight:700; color:var(--gold-400); text-transform:uppercase; margin-bottom:8px;">
+                Credenziali Accesso Locale
+              </div>
+              <p style="font-size:11px; color:var(--text-muted); margin-bottom:10px;">
+                Modifica le credenziali di accesso salvate localmente.
+              </p>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label>Username</label>
+                <input type="text" id="settingsNewUser" placeholder="Es. ">
+              </div>
+              <div class="form-group" style="margin-bottom:10px;">
+                <label>Nuova Password</label>
+                <input type="password" id="settingsNewPass" placeholder="Nuova password di accesso...">
+              </div>
+              <button class="btn btn-sm btn-gold" onclick="updateAuthCredentials()">Salva Credenziali</button>
+            </div>
+            <hr style="border:0; border-top:1px solid var(--border); margin:8px 0;">
+            <button class="btn btn-red" onclick="requestResetToDefault()">Ripristina Dati Originali</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ================= MODALE 1: ASSEGNAZIONE ALLIEVO SU LAVAGNA ================= -->
+  <div class="modal-backdrop" id="assignModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Registra Allievo su Lavagna</h3>
+        <button class="btn btn-sm" onclick="closeModal('assignModal')">✕</button>
+      </div>
+      <div class="form-group">
+        <label>Cerca e Seleziona Allievo</label>
+        <input type="text" id="assignSearchInput" placeholder="Scrivi cognome per filtrare..." oninput="filterAssignSelect()">
+        <select id="assignCadetSelect" size="5" style="margin-top:4px;"></select>
+      </div>
+      <div class="form-group">
+        <label>Riquadro / Colonna Lavagna</label>
+        <select id="assignColSelect"></select>
+      </div>
+      <div class="form-group">
+        <label>Annotazione / Date / Orari (Opzionale)</label>
+        <input type="text" id="assignNoteInput" placeholder="Es. PP 10/11 - 12/11, Rientro 07:30">
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('assignModal')">Annulla</button>
+        <button class="btn btn-gold" onclick="saveAssignment()">Salva Movimento</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE 2: CREAZIONE / MODIFICA SCHEDA ALLIEVO ================= -->
+  <div class="modal-backdrop" id="cadetModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="cadetModalTitle">Modifica Scheda Allievo</h3>
+        <button class="btn btn-sm" onclick="closeModal('cadetModal')">✕</button>
+      </div>
+      <input type="hidden" id="editCadetId">
+      <div class="form-group">
+        <label>Categoria</label>
+        <input type="text" id="editCadetCat" list="catDatalist" placeholder="Es. SSP/TM, NP/OP, TSC/EAD...">
+        <datalist id="catDatalist"></datalist>
+      </div>
+      <div class="form-group">
+        <label>Cognome</label>
+        <input type="text" id="editCadetSurname" placeholder="Cognome">
+      </div>
+      <div class="form-group">
+        <label>Nome</label>
+        <input type="text" id="editCadetName" placeholder="Nome">
+      </div>
+      <div class="form-group">
+        <label>Matricola</label>
+        <input type="text" id="editCadetMatricola" placeholder="Inserisci matricola...">
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('cadetModal')">Annulla</button>
+        <button class="btn btn-gold" onclick="saveCadet()">Salva Dati</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE 3: NUOVO FOGLIO GUARDIE SETTIMANALE ================= -->
+  <div class="modal-backdrop" id="newGuardModal">
+    <div class="modal" style="max-width:560px;">
+      <div class="modal-head">
+        <h3>Genera Foglio Guardie — Settimana Successiva</h3>
+        <button class="btn btn-sm" onclick="closeModal('newGuardModal')">✕</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 0.8fr; gap:10px;">
+        <div class="form-group">
+          <label>Dal (giorno successivo al foglio corrente)</label>
+          <input type="hidden" id="ngStartDate">
+          <span class="date-display" id="ngStartDateDisplay"></span>
+        </div>
+        <div class="form-group">
+          <label>Al (7 giorni consecutivi)</label>
+          <input type="hidden" id="ngEndDate">
+          <span class="date-display" id="ngEndDateDisplay"></span>
+        </div>
+        <div class="form-group">
+          <label>Variante</label>
+          <input type="text" id="ngVariant" value="VAR. 1" oninput="syncNewGuardModalBanner()">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Intestazione Argomento (generata in automatico, modificabile)</label>
+        <input type="text" id="ngArgomento">
+      </div>
+      <div class="form-group">
+        <label>Squadra di Guardia per ciascun giorno del periodo</label>
+        <div id="ngDaySquadsGrid" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; max-height:220px; overflow-y:auto;"></div>
+      </div>
+      <div style="font-size:11px; color:var(--text-muted); margin-top:-4px;">
+        Le guardie ordinarie avanzeranno di un ruolo nel ciclo; dopo la generazione potrai modificare liberamente ogni assegnazione.
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('newGuardModal')">Annulla</button>
+        <button class="btn btn-gold" onclick="confirmCreateGuardSheet()">Crea Foglio Vuoto</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE 3B: SELETTORE ALLIEVO PER CASELLA GUARDIA ================= -->
+  <div class="modal-backdrop" id="guardPickerModal">
+    <div class="modal" style="max-width:520px; max-height:90vh; overflow-y:auto;">
+      <div class="modal-head">
+        <h3 id="gpModalTitle">Assegna Guardia</h3>
+        <button class="btn btn-sm" onclick="closeModal('guardPickerModal')">✕</button>
+      </div>
+      <div id="gpContextInfo" style="font-size:12px; color:var(--text-muted); margin-bottom:10px; background:var(--navy-850); padding:8px 10px; border-radius:6px; border:1px solid var(--border);"></div>
+
+      <div class="form-group" style="margin-bottom:6px;">
+        <label id="gpPrimaryListLabel" style="color:var(--gold-400);">1. Allievi Disponibili della Squadra di Turno</label>
+        <input type="text" id="gpSearchInput" placeholder="Filtra allievo abilitato..." oninput="renderGuardPickerList()">
+      </div>
+      <div id="gpAvailableList" class="guard-picker-list" style="max-height:190px;"></div>
+
+      <div id="gpSubstituteSection" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+        <label id="gpSubSectionLabel" style="font-size:12px; font-weight:700; color:var(--blue); display:block; margin-bottom:5px;">
+          2. Cambio Guardia (Sostituzione con qualsiasi allievo del 28° Corso)
+        </label>
+        <input type="text" id="gpSubSearchInput" placeholder="Cerca sostituto per cognome o nome..." style="width:100%; font-size:12px;" oninput="renderGuardSubstituteList()">
+        <div id="gpSubstituteList" class="guard-picker-list" style="max-height:150px;"></div>
+      </div>
+
+      <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border); display:flex; gap:6px;">
+        <input type="text" id="gpCustomInput" placeholder="Oppure inserisci testo manuale..." style="flex:1; font-size:12px;">
+        <button class="btn btn-sm" onclick="assignCustomGuardValue()">Inserisci Testo</button>
+      </div>
+      <div class="modal-foot" style="flex-wrap:wrap; justify-content:space-between;">
+        <button class="btn" style="background:#52525b; color:#fff; border-color:#71717a;" onclick="setGuardCellND()">Imposta #N/D (Non Previsto)</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-red" id="gpClearBtn" onclick="clearPickedGuardCell()">Lascia Vuoto</button>
+          <button class="btn" onclick="closeModal('guardPickerModal')">Chiudi</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE 4: MODIFICA NOTA MOVIMENTO ================= -->
+  <div class="modal-backdrop" id="noteModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Modifica Annotazione Lavagna</h3>
+        <button class="btn btn-sm" onclick="closeModal('noteModal')">✕</button>
+      </div>
+      <input type="hidden" id="editNoteEntryId">
+      <div class="form-group">
+        <label>Orario / Date / Annotazione</label>
+        <input type="text" id="editNoteInput" placeholder="Es. PP 10/11 - 12/11, Rientro 07:30">
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('noteModal')">Annulla</button>
+        <button class="btn btn-gold" onclick="saveEntryNote()">Salva Nota</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE 5: CONFERMA PERSONALIZZATA ================= -->
+  <div class="modal-backdrop" id="confirmModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Conferma Operazione</h3>
+        <button class="btn btn-sm" onclick="closeModal('confirmModal')">✕</button>
+      </div>
+      <p id="confirmModalText" style="font-size:13px; color:var(--text-main); line-height:1.5;"></p>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('confirmModal')">Annulla</button>
+        <button class="btn btn-red" id="confirmModalBtn">Conferma</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TOAST DI NOTIFICA ================= -->
+  <div id="toastBox" class="toast-box"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
