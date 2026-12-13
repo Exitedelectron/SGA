@@ -526,7 +526,28 @@
       return true;
     }
 
+    function isCadetAssignedToGuardOnDate(cadetId, isoDate) {
+      const cadet = state.cadets.find(item => item.id === cadetId);
+      if (!cadet) return false;
+      const label = normalizeGuardLabel(formatCadetShort(cadet));
+      const matchingCadets = state.cadets.filter(item =>
+        normalizeGuardLabel(formatCadetShort(item)) === label
+      );
+      if (!label || matchingCadets.length !== 1) return false;
+
+      const sheets = [...state.guardArchive, state.currentGuard].filter(Boolean);
+      return sheets.some(sheet => {
+        if (!Array.isArray(sheet.days) || !Array.isArray(sheet.matrix)) return false;
+        const colIdx = sheet.days.findIndex((_, index) => getGuardDayIso(sheet, index) === isoDate);
+        if (colIdx < 0) return false;
+        return sheet.matrix.some(row =>
+          Array.isArray(row) && normalizeGuardLabel(row[colIdx]) === label
+        );
+      });
+    }
+
     function getFranchiNoteForCadet(cadetId, isoDate) {
+      if (isCadetAssignedToGuardOnDate(cadetId, isoDate)) return 'Guardia';
       const entries = state.entries.filter(entry =>
         entry.cadetId === cadetId && isMovementActiveOnDate(entry, isoDate)
       );

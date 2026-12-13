@@ -98,6 +98,39 @@ test('notes are prefilled from Lavagna movements active on the selected date', (
   assert.equal(buildSheet(context, '2026-12-12').rows[0].note, 'Franco');
 });
 
+test('a guard assignment on the selected day overrides the Lavagna note', () => {
+  const context = createAppContext();
+  setData(context, {
+    cadets: [
+      { id: '42', matricola: 'M-42', categoria: 'ALFA', cognome: 'Rossi', nome: 'Mario' }
+    ],
+    columns: [{ id: 'convalescenze', title: 'CONVALESCENZE', deducts: true }],
+    entries: [{
+      cadetId: '42',
+      colId: 'convalescenze',
+      note: 'Convalescenza',
+      effectiveStartDate: '2026-12-13',
+      durationDays: 5
+    }]
+  });
+  const matrix = Array.from({ length: 28 }, () => ['']);
+  matrix[11][0] = 'ROSSI M.';
+  const guardSheet = { days: [{ iso: '2026-12-13' }], matrix };
+  vm.runInContext(
+    `state.currentGuard = ${JSON.stringify(guardSheet)}; state.guardArchive = [];`,
+    context
+  );
+
+  assert.equal(vm.runInContext('getFranchiNoteForCadet("42", "2026-12-13")', context), 'Guardia');
+  assert.equal(vm.runInContext('getFranchiNoteForCadet("42", "2026-12-15")', context), 'Convalescenza');
+
+  vm.runInContext(
+    `state.currentGuard = null; state.guardArchive = [${JSON.stringify(guardSheet)}];`,
+    context
+  );
+  assert.equal(vm.runInContext('getFranchiNoteForCadet("42", "2026-12-13")', context), 'Guardia');
+});
+
 test('opening a saved date preserves its edits and row updates trigger Supabase saving', () => {
   const elements = {
     franchiDateInput: { value: '2026-12-13' },
