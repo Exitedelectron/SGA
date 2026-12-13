@@ -294,6 +294,10 @@
     let activeGuardPick = { rowIdx: 0, colIdx: 0 };
     let guardViewingSheetId = null;
     let franchiViewingDate = '';
+    let guardImportDraft = null;
+    let guardOcrScriptPromise = null;
+    let guardImportDaySquads = [];
+    let guardImportRunId = 0;
 
     function getGuardRoleCategory(rowIdx) {
       const roleObj = GUARD_ROLES[rowIdx];
@@ -441,6 +445,237 @@
         a.sheetOrder - b.sheetOrder ||
         a.colIdx - b.colIdx
       );
+    }
+
+    function parseGuardOcrTsv(tsv) {
+      const lines = String(tsv || '').trim().split(/\r?\n/);
+      if (lines.length < 2) return [];
+      const headers = lines[0].split('\t');
+      const columnIndex = name => headers.indexOf(name);
+      const indexes = {
+        level: columnIndex('level'),
+        left: columnIndex('left'),
+        top: columnIndex('top'),
+        width: columnIndex('width'),
+        height: columnIndex('height'),
+        confidence: columnIndex('conf'),
+        text: columnIndex('text')
+      };
+      if (Object.values(indexes).some(index => index < 0)) {
+        throw new Error('Il risultato OCR non contiene le coordinate delle parole.');
+      }
+
+      return lines.slice(1).map(line => {
+        const values = line.split('\t');
+        return {
+          level: Number(values[indexes.level]),
+          x0: Number(values[indexes.left]),
+          y0: Number(values[indexes.top]),
+          width: Number(values[indexes.width]),
+          height: Number(values[indexes.height]),
+          confidence: Number(values[indexes.confidence]),
+          text: values.slice(indexes.text).join('\t').trim()
+        };
+      }).filter(word =>
+        word.level === 5 &&
+        word.text &&
+        Number.isFinite(word.x0) &&
+        Number.isFinite(word.y0) &&
+        Number.isFinite(word.width) &&
+        Number.isFinite(word.height)
+      ).map(word => Object.assign(word, {
+        x1: word.x0 + word.width,
+        y1: word.y0 + word.height
+      }));
+    }
+
+    function medianNumber(values) {
+      if (values.length === 0) return 0;
+      const sorted = values.slice().sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+    }
+
+    function fitGuardOcrLine(points) {
+      const slopes = [];
+      for (let i = 0; i < points.length; i++) {
+        for (let j = i + 1; j < points.length; j++) {
+          if (points[j].x !== points[i].x) {
+            slopes.push((points[j].y - points[i].y) / (points[j].x - points[i].x));
+          }
+        }
+      }
+      const slope = medianNumber(slopes);
+      return {
+        slope,
+        intercept: medianNumber(points.map(point => point.y - slope * point.x))
+      };
+    }
+
+    function clusterGuardOcrColumns(words, columnCount, imageWidth) {
+      if (words.length < columnCount * 3) {
+        throw new Error('Non sono state riconosciute abbastanza parole nella griglia.');
+      }
+      const values = words.map(word => (word.x0 + word.x1) / 2).sort((a, b) => a - b);
+      let centers = Array.from({ length: columnCount }, (_, index) =>
+        values[Math.min(values.length - 1, Math.floor((index + 0.5) * values.length / columnCount))]
+      );
+
+      for (let iteration = 0; iteration < 40; iteration++) {
+        const clusters = Array.from({ length: columnCount }, () => []);
+        values.forEach(value => {
+          let closest = 0;
+          for (let index = 1; index < centers.length; index++) {
+            if (Math.abs(value - centers[index]) < Math.abs(value - centers[closest])) closest = index;
+          }
+          clusters[closest].push(value);
+        });
+        if (clusters.some(cluster => cluster.length === 0)) {
+          throw new Error('Non riesco a distinguere le sette colonne del foglio.');
+        }
+        const nextCenters = clusters.map(cluster =>
+          cluster.reduce((sum, value) => sum + value, 0) / cluster.length
+        );
+        if (nextCenters.every((center, index) => Math.abs(center - centers[index]) < 0.25)) {
+          centers = nextCenters;
+          break;
+        }
+        centers = nextCenters;
+      }
+
+      centers.sort((a, b) => a - b);
+      const gaps = centers.slice(1).map((center, index) => center - centers[index]);
+      if (gaps.some(gap => gap < imageWidth * 0.035 || gap > imageWidth * 0.16)) {
+        throw new Error('La griglia delle colonne non è stata rilevata con sufficiente chiarezza.');
+      }
+      return centers;
+    }
+
+    function mapGuardOcrWordsToCells(words, imageWidth, imageHeight, rowCount = GUARD_ROLES.length) {
+      const bodyWords = words.filter(word => {
+        const x = (word.x0 + word.x1) / 2;
+        const y = (word.y0 + word.y1) / 2;
+        return word.text &&
+          Number(word.confidence) >= 10 &&
+          x >= imageWidth * 0.20 &&
+          x <= imageWidth * 0.95 &&
+          y >= imageHeight * 0.22 &&
+          y <= imageHeight * 0.67;
+      });
+      const columnCenters = clusterGuardOcrColumns(bodyWords, 7, imageWidth);
+      const wordsByColumn = Array.from({ length: 7 }, () => []);
+      bodyWords.forEach(word => {
+        const x = (word.x0 + word.x1) / 2;
+        const colIdx = columnCenters.reduce((closest, center, index) =>
+          Math.abs(x - center) < Math.abs(x - columnCenters[closest]) ? index : closest
+        , 0);
+        wordsByColumn[colIdx].push(word);
+      });
+      if (wordsByColumn.some(column => column.length < Math.max(4, rowCount * 0.2))) {
+        throw new Error('Una o più colonne non contengono abbastanza testo per ricostruire il foglio.');
+      }
+
+      const topLine = fitGuardOcrLine(wordsByColumn.map((column, colIdx) => ({
+        x: colIdx,
+        y: Math.min(...column.map(word => (word.y0 + word.y1) / 2))
+      })));
+      const bottomLine = fitGuardOcrLine(wordsByColumn.map((column, colIdx) => ({
+        x: colIdx,
+        y: Math.max(...column.map(word => (word.y0 + word.y1) / 2))
+      })));
+      const rowStep = (bottomLine.intercept - topLine.intercept) / Math.max(1, rowCount - 1);
+      if (!Number.isFinite(rowStep) || rowStep < imageHeight * 0.003 || rowStep > imageHeight * 0.04) {
+        throw new Error('Non riesco a rilevare le righe della tabella. Usa una foto frontale e completa.');
+      }
+
+      const cells = Array.from({ length: rowCount }, () =>
+        Array.from({ length: 7 }, () => ({ words: [], confidence: [] }))
+      );
+      bodyWords.forEach(word => {
+        const x = (word.x0 + word.x1) / 2;
+        const y = (word.y0 + word.y1) / 2;
+        const colIdx = columnCenters.reduce((closest, center, index) =>
+          Math.abs(x - center) < Math.abs(x - columnCenters[closest]) ? index : closest
+        , 0);
+        const expectedTop = topLine.intercept + topLine.slope * colIdx;
+        const rowIdx = Math.round((y - expectedTop) / rowStep);
+        if (rowIdx < 0 || rowIdx >= rowCount) return;
+        cells[rowIdx][colIdx].words.push(word);
+        cells[rowIdx][colIdx].confidence.push(Number(word.confidence));
+      });
+
+      return cells.map(row => row.map(cell => {
+        const sortedWords = cell.words.sort((a, b) => a.x0 - b.x0);
+        return {
+          raw: sortedWords.map(word => word.text).join(' ').trim(),
+          confidence: cell.confidence.length
+            ? cell.confidence.reduce((sum, value) => sum + value, 0) / cell.confidence.length
+            : 0
+        };
+      }));
+    }
+
+    function normalizeGuardOcrText(value) {
+      return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '');
+    }
+
+    function guardOcrNameSimilarity(left, right) {
+      if (!left || !right) return 0;
+      const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+      for (let i = 1; i <= left.length; i++) {
+        let diagonal = previous[0];
+        previous[0] = i;
+        for (let j = 1; j <= right.length; j++) {
+          const above = previous[j];
+          previous[j] = Math.min(
+            previous[j] + 1,
+            previous[j - 1] + 1,
+            diagonal + (left[i - 1] === right[j - 1] ? 0 : 1)
+          );
+          diagonal = above;
+        }
+      }
+      return 1 - previous[right.length] / Math.max(left.length, right.length);
+    }
+
+    function matchGuardOcrCadetName(raw) {
+      const normalized = normalizeGuardOcrText(raw);
+      if (!normalized) return { matched: true, value: '' };
+      if (normalized === 'ND') return { matched: true, value: '#N/D' };
+
+      const candidates = state.cadets.map(cadet => {
+        const surname = normalizeGuardOcrText(cadet.cognome);
+        const shortName = normalizeGuardOcrText(formatCadetShort(cadet));
+        const fullName = normalizeGuardOcrText(`${cadet.cognome} ${cadet.nome}`);
+        const exact = normalized === surname || normalized === shortName || normalized === fullName;
+        const containedSurname = surname.length >= 4 && normalized.length >= 4 &&
+          (normalized.includes(surname) || surname.includes(normalized));
+        const score = exact
+          ? 1
+          : containedSurname
+            ? 0.93
+            : Math.max(
+              guardOcrNameSimilarity(normalized, surname),
+              guardOcrNameSimilarity(normalized, shortName),
+              guardOcrNameSimilarity(normalized, fullName)
+            );
+        return { cadet, score, exact };
+      }).sort((a, b) => b.score - a.score);
+
+      const best = candidates[0];
+      const next = candidates[1];
+      if (
+        best &&
+        (best.exact || best.score >= 0.82) &&
+        (!next || best.score - next.score >= 0.12 || (best.exact && best.score > next.score))
+      ) {
+        return { matched: true, value: formatCadetShort(best.cadet), cadetId: best.cadet.id };
+      }
+      return { matched: false, value: String(raw || '').trim() };
     }
 
     function getArchivedGuardRoleCounts() {
@@ -2529,6 +2764,335 @@
       if (argEl && startIso) {
         argEl.value = buildGuardArgomento(startIso, endIso, variant);
       }
+    }
+
+    function isValidGuardImportDate(value) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+      const date = new Date(`${value}T12:00:00`);
+      return !Number.isNaN(date.getTime()) &&
+        date.getFullYear() === Number(value.slice(0, 4)) &&
+        date.getMonth() + 1 === Number(value.slice(5, 7)) &&
+        date.getDate() === Number(value.slice(8, 10));
+    }
+
+    function setGuardImportStatus(message) {
+      const status = document.getElementById('guardImportStatus');
+      if (status) status.textContent = message;
+    }
+
+    function openGuardImportModal() {
+      guardImportRunId++;
+      guardImportDraft = null;
+      guardImportDaySquads = [];
+      document.getElementById('guardImportFile').value = '';
+      document.getElementById('guardImportStartDate').value = getNextGuardStartDate();
+      document.getElementById('guardImportVariant').value = 'VAR. 1';
+      document.getElementById('guardImportPreviewContainer').hidden = true;
+      document.getElementById('guardImportConfirmButton').disabled = true;
+      document.getElementById('guardImportAnalyzeButton').disabled = false;
+      setGuardImportStatus('L’OCR verrà caricato solo quando premi “Leggi foto”.');
+      renderGuardImportSquads();
+      document.getElementById('guardImportModal').classList.add('open');
+    }
+
+    function closeGuardImportModal() {
+      guardImportRunId++;
+      guardImportDraft = null;
+      closeModal('guardImportModal');
+    }
+
+    function resetGuardImportPreview() {
+      guardImportDraft = null;
+      document.getElementById('guardImportPreviewContainer').hidden = true;
+      document.getElementById('guardImportConfirmButton').disabled = true;
+      setGuardImportStatus('Foto selezionata. Premi “Leggi foto” per creare un’anteprima modificabile.');
+    }
+
+    function renderGuardImportSquads() {
+      const startIso = document.getElementById('guardImportStartDate').value;
+      const container = document.getElementById('guardImportSquads');
+      if (!isValidGuardImportDate(startIso)) {
+        container.innerHTML = '';
+        return;
+      }
+      const days = buildDaysArrayFromRange(startIso, addDaysToIsoDate(startIso, 6), [], getNextGuardSquad());
+      if (guardImportDaySquads.length !== 7) {
+        guardImportDaySquads = days.map(day => day.squad);
+      }
+      container.innerHTML = days.map((day, index) => `
+        <label class="guard-import-squad">
+          <span>${escapeHtml(day.weekday.slice(0, 3))} ${escapeHtml(day.date)}</span>
+          <select aria-label="Squadra del ${escapeHtml(day.date)}" onchange="updateGuardImportSquad(${index}, this.value)">
+            ${SQUAD_NAMES.map(squad => `<option value="${escapeHtml(squad)}" ${guardImportDaySquads[index] === squad ? 'selected' : ''}>SQ. ${escapeHtml(squad)}</option>`).join('')}
+          </select>
+        </label>
+      `).join('');
+      if (guardImportDraft) guardImportDraft.daySquads = guardImportDaySquads.slice();
+    }
+
+    function updateGuardImportSquad(index, squad) {
+      if (index < 0 || index >= 7 || !SQUAD_NAMES.includes(squad)) return;
+      guardImportDaySquads[index] = squad;
+      if (guardImportDraft) guardImportDraft.daySquads = guardImportDaySquads.slice();
+    }
+
+    function renderGuardImportPreview() {
+      renderGuardImportSquads();
+      if (!guardImportDraft) return;
+      const startIso = document.getElementById('guardImportStartDate').value;
+      const endIso = isValidGuardImportDate(startIso) ? addDaysToIsoDate(startIso, 6) : '';
+      const days = isValidGuardImportDate(startIso)
+        ? buildDaysArrayFromRange(startIso, endIso, [], getNextGuardSquad())
+        : [];
+      const head = document.getElementById('guardImportTableHead');
+      const body = document.getElementById('guardImportTableBody');
+      head.innerHTML = `<tr><th>Ruolo</th>${days.map(day =>
+        `<th>${escapeHtml(day.weekday.slice(0, 3))}<br>${escapeHtml(day.date)}</th>`
+      ).join('')}</tr>`;
+      body.innerHTML = GUARD_ROLES.map((role, rowIdx) => `
+        <tr>
+          <th>${escapeHtml(role.role)}</th>
+          ${guardImportDraft.matrix[rowIdx].map((cell, colIdx) => {
+            const value = cell.matched ? cell.value : cell.raw;
+            const unresolvedClass = cell.raw && !cell.matched ? 'guard-import-unresolved' : '';
+            const lowConfidenceClass = cell.raw && cell.confidence > 0 && cell.confidence < 45
+              ? 'guard-import-low-confidence'
+              : '';
+            const title = cell.raw && !cell.matched
+              ? 'Nominativo non associato a un solo allievo: correggilo.'
+              : (cell.confidence > 0 && cell.confidence < 45 ? 'Confidenza OCR bassa: verifica questo valore.' : '');
+            return `<td><input type="text" data-guard-import-row="${rowIdx}" data-guard-import-col="${colIdx}"
+              class="${unresolvedClass} ${lowConfidenceClass}" value="${escapeHtml(value)}"
+              aria-label="${escapeHtml(role.role)}, ${escapeHtml(days[colIdx] ? days[colIdx].date : '')}"
+              title="${escapeHtml(title)}" onchange="updateGuardImportCell(${rowIdx}, ${colIdx}, this.value)"></td>`;
+          }).join('')}
+        </tr>
+      `).join('');
+
+      const cells = guardImportDraft.matrix.flat();
+      const assigned = cells.filter(cell => cell.raw).length;
+      const unresolved = cells.filter(cell => cell.raw && !cell.matched).length;
+      const lowConfidence = cells.filter(cell => cell.raw && cell.confidence > 0 && cell.confidence < 45).length;
+      document.getElementById('guardImportSummary').textContent =
+        `${assigned} caselle lette • ${unresolved} da correggere • ${lowConfidence} con confidenza OCR bassa. ` +
+        'Le caselle vuote restano vuote.';
+      document.getElementById('guardImportPreviewContainer').hidden = false;
+      document.getElementById('guardImportConfirmButton').disabled = unresolved > 0 || days.length !== 7;
+      guardImportDraft.daySquads = guardImportDaySquads.slice();
+    }
+
+    function updateGuardImportCell(rowIdx, colIdx, value) {
+      if (!guardImportDraft || !guardImportDraft.matrix[rowIdx] || !guardImportDraft.matrix[rowIdx][colIdx]) return;
+      const raw = String(value || '').trim();
+      const match = matchGuardOcrCadetName(raw);
+      guardImportDraft.matrix[rowIdx][colIdx] = {
+        raw,
+        value: match.value,
+        matched: match.matched,
+        confidence: guardImportDraft.matrix[rowIdx][colIdx].confidence
+      };
+      renderGuardImportPreview();
+    }
+
+    function loadGuardOcrLibrary() {
+      if (window.Tesseract) return Promise.resolve(window.Tesseract);
+      if (guardOcrScriptPromise) return guardOcrScriptPromise;
+      guardOcrScriptPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+        script.async = true;
+        script.crossOrigin = 'anonymous';
+        script.onload = () => {
+          if (window.Tesseract) resolve(window.Tesseract);
+          else reject(new Error('La libreria OCR è stata caricata ma non è disponibile.'));
+        };
+        script.onerror = () => reject(new Error('Impossibile caricare il motore OCR. Verifica la connessione e riprova.'));
+        document.head.appendChild(script);
+      }).catch(error => {
+        guardOcrScriptPromise = null;
+        throw error;
+      });
+      return guardOcrScriptPromise;
+    }
+
+    async function createGuardOcrCanvas(file) {
+      let image;
+      if (typeof window.createImageBitmap === 'function') {
+        image = await window.createImageBitmap(file);
+      } else {
+        image = await new Promise((resolve, reject) => {
+          const imageElement = new Image();
+          const objectUrl = URL.createObjectURL(file);
+          imageElement.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+            resolve(imageElement);
+          };
+          imageElement.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('Impossibile leggere il file immagine selezionato.'));
+          };
+          imageElement.src = objectUrl;
+        });
+      }
+      const scale = Math.min(2, 2800 / image.width, 3600 / image.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Il browser non supporta l’elaborazione locale dell’immagine.');
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      if (typeof image.close === 'function') image.close();
+      return canvas;
+    }
+
+    async function analyzeGuardImportImage() {
+      const file = document.getElementById('guardImportFile').files[0];
+      const startIso = document.getElementById('guardImportStartDate').value;
+      if (!file) {
+        setGuardImportStatus('Seleziona prima una foto del foglio.');
+        return;
+      }
+      if (!isValidGuardImportDate(startIso)) {
+        setGuardImportStatus('Inserisci una data iniziale valida.');
+        return;
+      }
+      if (!state.cadets.length) {
+        setGuardImportStatus('Prima carica l’elenco allievi dal database: serve per associare i nominativi.');
+        return;
+      }
+      const supportedType = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+        /\.(jpe?g|png|webp)$/i.test(file.name);
+      if (!supportedType || file.size > 15 * 1024 * 1024) {
+        setGuardImportStatus('Usa un file JPG, PNG o WebP fino a 15 MB.');
+        return;
+      }
+
+      const runId = ++guardImportRunId;
+      const button = document.getElementById('guardImportAnalyzeButton');
+      button.disabled = true;
+      document.getElementById('guardImportConfirmButton').disabled = true;
+      setGuardImportStatus('Caricamento motore OCR… l’immagine resta in questo browser.');
+      let worker = null;
+      try {
+        const tesseract = await loadGuardOcrLibrary();
+        if (runId !== guardImportRunId) return;
+        const canvas = await createGuardOcrCanvas(file);
+        worker = await tesseract.createWorker('ita', 1, {
+          logger: message => {
+            if (runId !== guardImportRunId) return;
+            const progress = Number.isFinite(message.progress)
+              ? ` ${Math.round(message.progress * 100)}%`
+              : '';
+            setGuardImportStatus(`OCR: ${message.status || 'elaborazione'}${progress}`);
+          }
+        });
+        await worker.setParameters({ preserve_interword_spaces: '1' });
+        const result = await worker.recognize(canvas, {}, { tsv: true });
+        if (runId !== guardImportRunId) return;
+        const words = parseGuardOcrTsv(result.data.tsv);
+        const cells = mapGuardOcrWordsToCells(words, canvas.width, canvas.height);
+        guardImportDraft = {
+          matrix: cells.map(row => row.map(cell => {
+            const match = matchGuardOcrCadetName(cell.raw);
+            return {
+              raw: cell.raw,
+              value: match.value,
+              matched: match.matched,
+              confidence: cell.confidence
+            };
+          })),
+          daySquads: guardImportDaySquads.slice()
+        };
+        renderGuardImportPreview();
+        setGuardImportStatus('Lettura completata. Verifica la tabella e correggi i valori evidenziati prima di importare.');
+      } catch (error) {
+        if (runId !== guardImportRunId) return;
+        console.error('Errore durante l’importazione OCR del foglio guardie:', error);
+        setGuardImportStatus(error.message || 'Lettura OCR non riuscita.');
+      } finally {
+        if (worker) {
+          try {
+            await worker.terminate();
+          } catch (error) {
+            console.error('Errore durante la chiusura del motore OCR:', error);
+          }
+        }
+        if (runId === guardImportRunId) button.disabled = false;
+      }
+    }
+
+    function confirmGuardImport() {
+      if (!guardImportDraft) return;
+      const startIso = document.getElementById('guardImportStartDate').value;
+      const endIso = isValidGuardImportDate(startIso) ? addDaysToIsoDate(startIso, 6) : '';
+      const variant = document.getElementById('guardImportVariant').value.trim() || 'VAR. 1';
+      if (!isValidGuardImportDate(startIso) || !isValidGuardImportDate(endIso)) {
+        setGuardImportStatus('Inserisci una data iniziale valida.');
+        return;
+      }
+      if (guardImportDraft.matrix.length !== GUARD_ROLES.length ||
+          guardImportDraft.matrix.some(row => row.length !== 7)) {
+        setGuardImportStatus('L’anteprima non ha la struttura prevista: ripeti la lettura della foto.');
+        return;
+      }
+
+      document.querySelectorAll('#guardImportTableBody input[data-guard-import-row]').forEach(input => {
+        const rowIdx = Number(input.dataset.guardImportRow);
+        const colIdx = Number(input.dataset.guardImportCol);
+        if (guardImportDraft.matrix[rowIdx] && guardImportDraft.matrix[rowIdx][colIdx]) {
+          guardImportDraft.matrix[rowIdx][colIdx].raw = input.value.trim();
+        }
+      });
+      const unresolved = [];
+      const matrix = guardImportDraft.matrix.map((row, rowIdx) => row.map((cell, colIdx) => {
+        const match = matchGuardOcrCadetName(cell.raw);
+        if (!match.matched) unresolved.push(`${GUARD_ROLES[rowIdx].role}, giorno ${colIdx + 1}: ${cell.raw}`);
+        return match.value;
+      }));
+      if (unresolved.length) {
+        setGuardImportStatus(`Correggi i ${unresolved.length} nominativi non riconosciuti: ${unresolved.slice(0, 3).join('; ')}.`);
+        return;
+      }
+      if (guardImportDaySquads.length !== 7 ||
+          guardImportDaySquads.some(squad => !SQUAD_NAMES.includes(squad))) {
+        setGuardImportStatus('Seleziona una squadra valida per ciascun giorno.');
+        return;
+      }
+
+      const current = state.currentGuard;
+      const samePeriodArchive = state.guardArchive.find(sheet =>
+        sheet.startDate === startIso && sheet.endDate === endIso &&
+        (!current || sheet.id !== current.id)
+      );
+      if (samePeriodArchive) {
+        setGuardImportStatus('Esiste già un foglio archiviato per questo periodo. Aprilo dall’archivio invece di creare un duplicato.');
+        return;
+      }
+
+      const newSheet = buildGuardSheetFromConfig(
+        '',
+        startIso,
+        endIso,
+        variant,
+        guardImportDaySquads,
+        current ? current.signer : ''
+      );
+      newSheet.id = `grd_${Date.now()}_photo`;
+      newSheet.matrix = matrix;
+      if (current) {
+        const samePeriod = current.startDate === startIso && current.endDate === endIso;
+        const alreadyArchived = state.guardArchive.some(sheet => sheet.id === current.id);
+        if (!samePeriod || !alreadyArchived) archiveGuardSheet(current);
+      }
+      state.currentGuard = newSheet;
+      guardViewingSheetId = null;
+      saveState();
+      document.getElementById('guardArchiveCount').textContent = state.guardArchive.length;
+      closeGuardImportModal();
+      renderGuardSheet();
+      showToast(current
+        ? 'Foglio importato. Il foglio attivo precedente è stato conservato nell’archivio.'
+        : 'Foglio importato come foglio attivo.');
     }
 
     function confirmCreateGuardSheet() {

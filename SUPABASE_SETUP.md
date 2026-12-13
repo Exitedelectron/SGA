@@ -3,6 +3,7 @@
 SGA usa Supabase Auth. Il roster è letto e scritto in una tabella PostgreSQL già esistente, `public.allievi`; gli altri dati applicativi sono conservati in una riga JSONB condivisa in `public.sga_app_data`. Tutti gli utenti autenticati autorizzati accedono agli stessi dati; non creare account pubblici.
 
 I registri franchi giornalieri sono salvati nell'array `franchiSheets` della stessa riga condivisa; non serve creare tabelle o eseguire migrazioni aggiuntive.
+I fogli guardie attivo e archiviati sono salvati nella riga condivisa esistente. L'importazione da foto usa OCR nel browser e aggiorna i dati solo dopo la conferma dell'anteprima; l'immagine non viene inviata a Supabase o a servizi OCR. Per scaricare il motore OCR e il modello italiano serve una connessione internet; non servono tabelle o migrazioni aggiuntive.
 
 ## Schema richiesto e avvio
 

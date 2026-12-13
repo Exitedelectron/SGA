@@ -230,6 +230,7 @@
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;" id="guardSheetActions">
           <button class="btn btn-gold" id="btnCreateNextGuard" onclick="openNewGuardModal()">+ Settimana Successiva</button>
+          <button class="btn" id="btnImportGuardPhoto" onclick="openGuardImportModal()">Importa da foto</button>
           <button class="btn btn-green" id="btnSaveCurrentGuard" onclick="saveCurrentGuardSheet()">Archivia / Salva Foglio</button>
           <button class="btn" onclick="printSection('guardie')">Stampa Foglio</button>
         </div>
@@ -686,6 +687,57 @@
           <button class="btn btn-red" id="gpClearBtn" onclick="clearPickedGuardCell()">Lascia Vuoto</button>
           <button class="btn" onclick="closeModal('guardPickerModal')">Chiudi</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODALE: IMPORTA FOGLIO GUARDIE DA FOTO ================= -->
+  <div class="modal-backdrop" id="guardImportModal">
+    <div class="modal guard-import-modal">
+      <div class="modal-head">
+        <h3>Importa Foglio Guardie da Foto</h3>
+        <button class="btn btn-sm" onclick="closeGuardImportModal()">✕</button>
+      </div>
+      <p class="guard-import-help">
+        Seleziona una foto nitida e completa del foglio settimanale. Il motore OCR viene caricato quando serve;
+        la foto viene elaborata nel browser e non viene inviata a Supabase o a servizi OCR. Controlla l'anteprima prima di importare.
+      </p>
+      <div class="form-group">
+        <label for="guardImportFile">Foto del foglio (JPG, PNG o WebP)</label>
+        <input id="guardImportFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="resetGuardImportPreview()">
+      </div>
+      <div class="guard-import-settings">
+        <div class="form-group">
+          <label for="guardImportStartDate">Data iniziale della settimana</label>
+          <input id="guardImportStartDate" type="date" onchange="renderGuardImportPreview()">
+        </div>
+        <div class="form-group">
+          <label for="guardImportVariant">Variante</label>
+          <input id="guardImportVariant" type="text" placeholder="VAR. 1">
+        </div>
+      </div>
+      <div id="guardImportSquads" class="guard-import-squads"></div>
+      <div id="guardImportStatus" class="guard-import-status" role="status" aria-live="polite">
+        L'OCR verrà caricato solo quando premi “Leggi foto”.
+      </div>
+      <div class="modal-foot guard-import-actions">
+        <button class="btn btn-gold" id="guardImportAnalyzeButton" onclick="analyzeGuardImportImage()">Leggi foto</button>
+      </div>
+      <div id="guardImportPreviewContainer" class="guard-import-preview" hidden>
+        <div id="guardImportSummary" class="guard-import-summary"></div>
+        <div class="guard-import-table-wrap">
+          <table class="guard-import-table">
+            <thead id="guardImportTableHead"></thead>
+            <tbody id="guardImportTableBody"></tbody>
+          </table>
+        </div>
+        <p class="guard-import-warning">
+          L'importazione sostituisce il foglio attivo; quello attuale verrà archiviato. I fogli archiviati con lo stesso periodo non vengono sovrascritti.
+        </p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeGuardImportModal()">Annulla</button>
+        <button class="btn btn-green" id="guardImportConfirmButton" onclick="confirmGuardImport()" disabled>Importa nel foglio attivo</button>
       </div>
     </div>
   </div>
