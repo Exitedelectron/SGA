@@ -17,12 +17,12 @@
       <div class="auth-title">SGA — ACCESSO RISERVATO</div>
       <div class="auth-subtitle">28° Corso Allievi Marescialli • Segreteria</div>
 
-      <div id="authErrorBox" class="auth-error">Accesso non riuscito. Verifica le credenziali autorizzate.</div>
+      <div id="authErrorBox" class="auth-error" role="alert" aria-live="polite">Accesso non riuscito. Verifica le credenziali autorizzate.</div>
 
       <form id="authLoginForm" onsubmit="handleLoginSubmit(event)">
         <div class="form-group">
-          <label for="loginUserInput">Email autorizzata</label>
-          <input type="email" id="loginUserInput" placeholder="Inserisci l’email..." autocomplete="username" required style="width:100%;">
+          <label for="loginUserInput">Nome utente</label>
+          <input type="text" id="loginUserInput" placeholder="Inserisci il nome utente..." autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="255" required style="width:100%;">
         </div>
         <div class="form-group">
           <label for="loginPassInput">Password</label>
@@ -32,6 +32,7 @@
           Accedi al Sistema
         </button>
       </form>
+      <div class="auth-hint">Gli account preesistenti creati con un’email possono continuare a usare la loro email.</div>
 
       <div id="initialDataStep" style="display:none;">
         <p style="font-size:12px; color:var(--text-muted); line-height:1.55; margin:12px 0;">
@@ -664,6 +665,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
+  <script src="auth-utils.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
